@@ -1,0 +1,10 @@
+[package]
+name = "pad360"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+evdev = "0.13"
+libc = "0.2.191"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"

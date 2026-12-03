@@ -1,0 +1,3 @@
+# Correções que vencem o gamecontrollerdb embutido (mesmo formato SDL; só platform:Linux).
+# 0810:0001 v0110 "Dual PSX Adaptor"/"USB Gamepad": o db tem L1/R1 e L2/R2 trocados; mapeamento verificado em hardware.
+03000000100800000100000010010000,Dual PSX Adaptor (hardware),y:b0,b:b1,a:b2,x:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,leftstick:b10,rightstick:b11,leftx:a0,lefty:a1,rightx:a3,righty:a2,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,platform:Linux,

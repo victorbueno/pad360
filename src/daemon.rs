@@ -1,0 +1,483 @@
+use crate::config::{self, Config, Mode};
+use crate::mapping::{Guid, Mappings, Mapping, Origin, guid, guid_hex};
+use crate::translate::{self, Caps, Ev, Logical, Translator, render};
+use evdev::uinput::VirtualDevice;
+use evdev::{
+    AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventSummary, FFEffect, FFEffectCode,
+    FFEffectKind, InputEvent, InputId, KeyCode, UInputCode, UinputAbsSetup,
+};
+use evdev::raw_stream::RawDevice;
+use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
+use std::io::{self, BufRead, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+macro_rules! log {
+    ($($a:tt)*) => { eprintln!($($a)*) };
+}
+
+#[derive(Clone)]
+pub struct PadInfo {
+    pub path: PathBuf,
+    pub name: String,
+    pub id: String,
+    pub guid: String,
+    pub mapping: String,
+    pub origin: Origin,
+}
+
+impl PadInfo {
+    pub fn line(&self) -> String {
+        format!(
+            "{}  {}  {:?}  guid={}  mapa={} ({})",
+            self.path.display(), self.id, self.name, self.guid, self.origin.as_str(), self.mapping
+        )
+    }
+}
+
+pub struct Shared {
+    cfg: Mutex<Config>,
+    /// Muda a cada troca de modo; as sessões recriam o pad virtual.
+    epoch: AtomicU64,
+    pads: Mutex<HashMap<PathBuf, PadInfo>>,
+    maps: Mappings,
+    no_hide: bool,
+}
+
+fn raw_caps(dev: &RawDevice) -> Caps {
+    let keys = dev.supported_keys().map(|s| s.iter().map(|k| k.0).collect()).unwrap_or_default();
+    let state = dev.get_abs_state().ok();
+    let abs = dev
+        .supported_absolute_axes()
+        .map(|s| {
+            s.iter()
+                .map(|a| {
+                    let i = state.as_ref().map(|st| st[a.0 as usize]);
+                    (a.0, i.map_or(0, |i| i.minimum), i.map_or(255, |i| i.maximum))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Caps { keys, abs }
+}
+
+fn is_virtual(path: &Path) -> bool {
+    let Some(n) = path.file_name() else { return false };
+    std::fs::canonicalize(Path::new("/sys/class/input").join(n))
+        .map(|p| p.starts_with("/sys/devices/virtual"))
+        .unwrap_or(false)
+}
+
+/// Pad cru que devemos assumir (e não um dos nossos virtuais).
+fn inspect(path: &Path, dev: &RawDevice, cfg: &Config, maps: &Mappings) -> Option<(Caps, PadInfo, Mapping)> {
+    let name = dev.name().unwrap_or("").to_string();
+    if name == translate::identity(Mode::Xinput).0 || name == translate::identity(Mode::Dinput).0 {
+        return None;
+    }
+    let caps = raw_caps(dev);
+    let id = dev.input_id();
+    let idstr = format!("{:04x}:{:04x}", id.vendor(), id.product());
+    if !caps.is_raw_pad() || cfg.ignore.iter().any(|i| i.eq_ignore_ascii_case(&idstr)) {
+        return None;
+    }
+    if is_virtual(path) && std::env::var_os("PAD360_ALLOW_VIRTUAL").is_none() {
+        return None;
+    }
+    let g: Guid = guid(id.bus_type().0, id.vendor(), id.product(), id.version(), &name);
+    let (mapping, origin) = maps.resolve(&g);
+    let info = PadInfo { path: path.to_path_buf(), name, id: idstr, guid: guid_hex(&g), mapping: mapping.name.clone(), origin };
+    Some((caps, info, mapping))
+}
+
+fn event_nodes() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir("/dev/input")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("event"))
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v
+}
+
+/// `pad360 list` sem daemon: varre os nós legíveis.
+pub fn local_list() -> Vec<PadInfo> {
+    let (cfg, maps) = (Config::load(), Mappings::load());
+    event_nodes()
+        .into_iter()
+        .filter_map(|p| RawDevice::open(&p).ok().and_then(|d| inspect(&p, &d, &cfg, &maps)).map(|r| r.1))
+        .collect()
+}
+
+fn cstr(p: &Path) -> CString {
+    CString::new(p.as_os_str().as_encoded_bytes()).unwrap()
+}
+
+fn hide_one(p: &Path) {
+    let c = cstr(p);
+    unsafe {
+        if libc::removexattr(c.as_ptr(), c"system.posix_acl_access".as_ptr()) < 0 {
+            let e = io::Error::last_os_error();
+            if !matches!(e.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) {
+                log!("removexattr {}: {e}", p.display());
+            }
+        }
+        if libc::chown(c.as_ptr(), 0, 0) < 0 || libc::chmod(c.as_ptr(), 0o600) < 0 {
+            log!("esconder {}: {}", p.display(), io::Error::last_os_error());
+        }
+    }
+}
+
+/// chmod 0600 root:root (sem ACL) no eventN e no jsN irmão. O nó é recriado ao reconectar.
+fn hide(event: &Path) {
+    hide_one(event);
+    let Some(n) = event.file_name() else { return };
+    let dir = Path::new("/sys/class/input").join(n).join("device");
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let s = name.to_string_lossy();
+        if s.strip_prefix("js").is_some_and(|r| r.parse::<u32>().is_ok()) {
+            hide_one(&Path::new("/dev/input").join(&*name));
+        }
+    }
+}
+
+fn set_nonblock(fd: i32) {
+    unsafe {
+        let f = libc::fcntl(fd, libc::F_GETFL);
+        libc::fcntl(fd, libc::F_SETFL, f | libc::O_NONBLOCK);
+    }
+}
+
+fn make_virtual(mode: Mode, ff: bool) -> io::Result<VirtualDevice> {
+    let (name, vid, pid, ver) = translate::identity(mode);
+    let evs = render(mode, &Logical::default());
+    let mut keys = AttributeSet::<KeyCode>::new();
+    for e in evs.iter().filter(|e| e.0 == translate::EV_KEY) {
+        keys.insert(KeyCode(e.1));
+    }
+    let mut b = VirtualDevice::builder()?
+        .name(name)
+        .input_id(InputId::new(BusType::BUS_USB, vid, pid, ver))
+        .with_keys(&keys)?;
+    for e in evs.iter().filter(|e| e.0 == translate::EV_ABS) {
+        let (lo, hi, fuzz, flat) = translate::abs_setup(mode, e.1);
+        b = b.with_absolute_axis(&UinputAbsSetup::new(AbsoluteAxisCode(e.1), AbsInfo::new(0, lo, hi, fuzz, flat, 0)))?;
+    }
+    if ff {
+        let mut s = AttributeSet::<FFEffectCode>::new();
+        for c in [FFEffectCode::FF_RUMBLE, FFEffectCode::FF_PERIODIC, FFEffectCode::FF_SQUARE,
+            FFEffectCode::FF_TRIANGLE, FFEffectCode::FF_SINE, FFEffectCode::FF_GAIN] {
+            s.insert(c);
+        }
+        b = b.with_ff(&s)?.with_ff_effects_max(16);
+    }
+    b.build()
+}
+
+fn merge_motors(k: &mut FFEffectKind) {
+    if let FFEffectKind::Rumble { strong_magnitude: s, weak_magnitude: w } = k {
+        let m = (*s).max(*w);
+        *s = m;
+        *w = m;
+    }
+}
+
+fn errno(e: &io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(libc::EIO)
+}
+
+enum End {
+    Gone,
+    Restart,
+}
+
+fn emit_diff(vd: &mut VirtualDevice, prev: &mut Option<Vec<Ev>>, cur: Vec<Ev>) -> io::Result<()> {
+    let evs: Vec<InputEvent> = cur
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| prev.as_ref().is_none_or(|p| p[*i] != **e))
+        .map(|(_, e)| InputEvent::new(e.0, e.1, e.2))
+        .collect();
+    *prev = Some(cur);
+    if evs.is_empty() { Ok(()) } else { vd.emit(&evs) }
+}
+
+fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, FFEffect>) -> io::Result<()> {
+    let evs: Vec<InputEvent> = match vd.fetch_events() {
+        Ok(i) => i.collect(),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for ev in evs {
+        match ev.destructure() {
+            EventSummary::UInput(e, UInputCode::UI_FF_UPLOAD, _) => {
+                let mut up = vd.process_ff_upload(e)?;
+                let vid = up.effect_id(); // id virtual do efeito (não o request id)
+                let mut data = up.effect();
+                if sh.cfg.lock().unwrap().merge_motors {
+                    merge_motors(&mut data.kind);
+                }
+                let r = match fx.get_mut(&vid) {
+                    Some(f) => f.update(data),
+                    None => dev.upload_ff_effect(data).map(|f| {
+                        fx.insert(vid, f);
+                    }),
+                };
+                if let Err(e) = &r {
+                    log!("upload FF falhou: {e}");
+                }
+                up.set_retval(r.map_or_else(|e| -errno(&e), |_| 0));
+            }
+            EventSummary::UInput(e, UInputCode::UI_FF_ERASE, _) => {
+                let mut er = vd.process_ff_erase(e)?;
+                fx.remove(&(er.effect_id() as i16)); // Drop faz EVIOCRMFF no pad real
+                er.set_retval(0);
+            }
+            EventSummary::ForceFeedback(_, code, value) => {
+                let r = if code == FFEffectCode::FF_GAIN {
+                    dev.set_ff_gain(value as u16)
+                } else if let Some(f) = fx.get_mut(&(code.0 as i16)) {
+                    f.play(value)
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = r {
+                    if errno(&e) == libc::ENODEV { return Err(e) }
+                    log!("FF falhou: {e}");
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn session(sh: &Shared, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
+    let mut vd = make_virtual(mode, ff)?;
+    set_nonblock(vd.as_raw_fd());
+    let mut fx: HashMap<i16, FFEffect> = HashMap::new();
+    let mut prev = None;
+    emit_diff(&mut vd, &mut prev, render(mode, &tr.logical()))?;
+    loop {
+        if sh.epoch.load(Ordering::Relaxed) != epoch {
+            return Ok(End::Restart);
+        }
+        let mut fds = [
+            libc::pollfd { fd: dev.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: vd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        ];
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, 250) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted { continue }
+            return Err(e);
+        }
+        if fds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            return Ok(End::Gone);
+        }
+        if fds[0].revents & libc::POLLIN != 0 {
+            match dev.fetch_events() {
+                Ok(it) => it.for_each(|e| tr.feed(e.event_type().0, e.code(), e.value())),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) if errno(&e) == libc::ENODEV => return Ok(End::Gone),
+                Err(e) => return Err(e),
+            }
+            emit_diff(&mut vd, &mut prev, render(mode, &tr.logical()))?;
+        }
+        if fds[1].revents & libc::POLLIN != 0 {
+            match handle_ff(sh, dev, &mut vd, &mut fx) {
+                Err(e) if errno(&e) == libc::ENODEV => return Ok(End::Gone),
+                r => r?,
+            }
+        }
+    }
+}
+
+fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping, info: PadInfo) {
+    let mut tr = Translator::new(&caps, &mapping);
+    // estado inicial do pad real (botões já apertados, sticks fora do centro)
+    if let Ok(st) = dev.get_abs_state() {
+        for a in &caps.abs {
+            tr.feed(translate::EV_ABS, a.0, st[a.0 as usize].value);
+        }
+    }
+    if let Ok(ks) = dev.get_key_state() {
+        for k in &caps.keys {
+            tr.feed(translate::EV_KEY, *k, ks.contains(KeyCode(*k)) as i32);
+        }
+    }
+    let ff = dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_RUMBLE));
+    loop {
+        let (mode, epoch) = (sh.cfg.lock().unwrap().mode, sh.epoch.load(Ordering::Relaxed));
+        match session(&sh, &mut dev, &mut tr, ff, mode, epoch) {
+            Ok(End::Restart) => log!("{}: recriando virtual ({})", info.id, sh.cfg.lock().unwrap().mode.as_str()),
+            Ok(End::Gone) => {
+                log!("{}: desconectado", info.id);
+                break;
+            }
+            Err(e) => {
+                log!("{}: sessão encerrada: {e}", info.id);
+                break;
+            }
+        }
+    }
+    sh.pads.lock().unwrap().remove(&info.path);
+}
+
+fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
+    let cfg = sh.cfg.lock().unwrap().clone();
+    for path in event_nodes() {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if known.contains(&name) || sh.pads.lock().unwrap().contains_key(&path) {
+            continue;
+        }
+        let Ok(mut dev) = RawDevice::open(&path) else { continue }; // sem permissão: tenta de novo na próxima varredura
+        let Some((caps, info, mapping)) = inspect(&path, &dev, &cfg, &sh.maps) else {
+            known.insert(name);
+            continue;
+        };
+        if let Err(e) = dev.grab() {
+            log!("{}: EVIOCGRAB falhou ({e}); ignorando", path.display());
+            known.insert(name);
+            continue;
+        }
+        set_nonblock(dev.as_raw_fd());
+        if !sh.no_hide {
+            hide(&path);
+        }
+        log!("pad: {}", info.line());
+        if info.origin == Origin::Fallback {
+            log!("aviso: {} sem mapeamento no db; usando o layout padrão (PS2)", info.id);
+        }
+        sh.pads.lock().unwrap().insert(path, info.clone());
+        let sh2 = sh.clone();
+        std::thread::spawn(move || pad_thread(sh2, dev, caps, mapping, info));
+    }
+}
+
+/// Lê eventos do inotify e devolve os nomes criados/removidos.
+fn drain_inotify(fd: i32) -> Vec<String> {
+    let mut buf = [0u8; 4096];
+    let mut names = vec![];
+    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+    let mut off = 0usize;
+    while n > 0 && off + 16 <= n as usize {
+        let len = u32::from_ne_bytes(buf[off + 12..off + 16].try_into().unwrap()) as usize;
+        let raw = &buf[off + 16..(off + 16 + len).min(n as usize)];
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+        names.push(String::from_utf8_lossy(&raw[..end]).to_string());
+        off += 16 + len;
+    }
+    names
+}
+
+fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
+    s.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut line = String::new();
+    io::BufReader::new(&s).read_line(&mut line)?;
+    let w: Vec<&str> = line.split_whitespace().collect();
+    let reply = match w.as_slice() {
+        ["mode"] => sh.cfg.lock().unwrap().mode.as_str().to_string(),
+        ["mode", m] => match Mode::parse(m) {
+            None => "erro: modo deve ser xinput ou dinput".to_string(),
+            Some(m) => {
+                let mut c = sh.cfg.lock().unwrap();
+                let mut msg = format!("ok: {}", m.as_str());
+                if c.mode != m {
+                    c.mode = m;
+                    if let Err(e) = c.save() {
+                        msg += &format!(" (aviso: config não gravada: {e})");
+                    }
+                    sh.epoch.fetch_add(1, Ordering::Relaxed);
+                }
+                msg
+            }
+        },
+        ["list"] => {
+            let mut v: Vec<String> = sh.pads.lock().unwrap().values().map(|p| p.line()).collect();
+            v.sort();
+            if v.is_empty() { "nenhum pad".to_string() } else { v.join("\n") }
+        }
+        _ => "erro: comandos: mode [xinput|dinput] | list".to_string(),
+    };
+    writeln!(s, "{reply}")
+}
+
+fn serve(sh: Arc<Shared>) -> io::Result<()> {
+    let path = config::socket_path();
+    let _ = std::fs::remove_file(&path);
+    let l = UnixListener::bind(&path)?;
+    if sh.no_hide {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    } else {
+        let c = cstr(&path);
+        unsafe {
+            let gr = libc::getgrnam(c"input".as_ptr());
+            let gid = if gr.is_null() { 0 } else { (*gr).gr_gid };
+            libc::chown(c.as_ptr(), 0, gid);
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660))?;
+    }
+    for c in l.incoming().flatten() {
+        if let Err(e) = handle_client(&sh, c) {
+            log!("socket: {e}");
+        }
+    }
+    Ok(())
+}
+
+pub fn run() -> io::Result<()> {
+    let cfg = Config::load();
+    log!("pad360: modo {}, merge_motors={}", cfg.mode.as_str(), cfg.merge_motors);
+    let sh = Arc::new(Shared {
+        cfg: Mutex::new(cfg),
+        epoch: AtomicU64::new(0),
+        pads: Mutex::new(HashMap::new()),
+        maps: Mappings::load(),
+        no_hide: config::no_hide(),
+    });
+    let sh2 = sh.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = serve(sh2) {
+            log!("socket de controle indisponível: {e}");
+        }
+    });
+    let ifd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+    if ifd < 0 || unsafe { libc::inotify_add_watch(ifd, c"/dev/input".as_ptr(), libc::IN_CREATE | libc::IN_DELETE) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut known = HashSet::new();
+    loop {
+        scan(&sh, &mut known);
+        let mut p = libc::pollfd { fd: ifd, events: libc::POLLIN, revents: 0 };
+        // 10 s: nova tentativa para nós sem permissão no momento da criação
+        if unsafe { libc::poll(&mut p, 1, 10_000) } > 0 {
+            std::thread::sleep(Duration::from_millis(200)); // udev ajustar permissões
+            for n in drain_inotify(ifd) {
+                known.remove(&n);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge() {
+        let mut k = FFEffectKind::Rumble { strong_magnitude: 100, weak_magnitude: 40000 };
+        merge_motors(&mut k);
+        assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: 40000, weak_magnitude: 40000 }));
+        let mut k = FFEffectKind::Damper;
+        merge_motors(&mut k);
+        assert!(matches!(k, FFEffectKind::Damper));
+    }
+}

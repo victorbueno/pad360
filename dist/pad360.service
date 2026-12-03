@@ -1,0 +1,12 @@
+[Unit]
+Description=pad360 - controles genéricos como Xbox 360 virtual
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pad360 daemon
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
