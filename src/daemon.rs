@@ -1,4 +1,5 @@
-use crate::config::{self, Config, Mode};
+use crate::config::{self, Config, Mode, RumbleMode};
+use crate::rumble::Rumble;
 use crate::mapping::{Guid, Mappings, Mapping, Origin, guid, guid_hex};
 use crate::translate::{self, Caps, Ev, Logical, Translator, render};
 use evdev::uinput::VirtualDevice;
@@ -16,7 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 macro_rules! log {
     ($($a:tt)*) => { eprintln!($($a)*) };
@@ -41,6 +42,8 @@ impl PadInfo {
     }
 }
 
+type RumbleSlot = (String, Arc<Mutex<Rumble>>);
+
 pub struct Shared {
     cfg: Mutex<Config>,
     /// Muda a cada troca de modo; as sessões recriam o pad virtual.
@@ -50,6 +53,8 @@ pub struct Shared {
     offlisted: Mutex<HashSet<PathBuf>>,
     /// `pad360 debug on`: loga cada efeito FF (antes/depois da conversão) e cada play.
     debug: AtomicBool,
+    /// Estado do rumble adaptativo por pad real (path -> id, estado).
+    rumbles: Mutex<HashMap<PathBuf, RumbleSlot>>,
     maps: Mappings,
     no_hide: bool,
 }
@@ -224,7 +229,7 @@ fn emit_diff(vd: &mut VirtualDevice, prev: &mut Option<Vec<Ev>>, cur: Vec<Ev>) -
     if evs.is_empty() { Ok(()) } else { vd.emit(&evs) }
 }
 
-fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, FFEffect>) -> io::Result<()> {
+fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, FFEffect>) -> io::Result<()> {
     let evs: Vec<InputEvent> = match vd.fetch_events() {
         Ok(i) => i.collect(),
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
@@ -241,10 +246,20 @@ fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut 
                 if !dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_CONSTANT)) {
                     constant_to_rumble(&mut data.kind); // replay e trigger seguem como vieram
                 }
-                if sh.cfg.lock().unwrap().merge_motors {
+                let cfg = sh.cfg.lock().unwrap().clone();
+                if cfg.merge_motors {
                     merge_motors(&mut data.kind);
                 }
-                let after = before.as_ref().map(|_| format!("{:?}", data.kind));
+                let mut lvl = None;
+                if let (RumbleMode::Adaptive, FFEffectKind::Rumble { strong_magnitude: s, weak_magnitude: w }) = (cfg.rumble, &mut data.kind) {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    let o = rb.lock().unwrap().process(now, *s, *w, data.replay.length, &cfg.levels);
+                    (*s, *w, lvl) = o;
+                }
+                let after = before.as_ref().map(|_| match lvl {
+                    Some((l, c)) => format!("{:?} nível={l} classe={}", data.kind, crate::rumble::CLASSES[c]),
+                    None => format!("{:?}", data.kind),
+                });
                 let r = match fx.get_mut(&vid) {
                     Some(f) => f.update(data),
                     None => dev.upload_ff_effect(data).map(|f| {
@@ -286,7 +301,7 @@ fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut 
     Ok(())
 }
 
-fn session(sh: &Shared, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
+fn session(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
     let mut vd = make_virtual(mode, ff)?;
     set_nonblock(vd.as_raw_fd());
     let mut fx: HashMap<i16, FFEffect> = HashMap::new();
@@ -318,7 +333,7 @@ fn session(sh: &Shared, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode
             emit_diff(&mut vd, &mut prev, render(mode, &tr.logical()))?;
         }
         if fds[1].revents & libc::POLLIN != 0 {
-            match handle_ff(sh, dev, &mut vd, &mut fx) {
+            match handle_ff(sh, rb, dev, &mut vd, &mut fx) {
                 Err(e) if errno(&e) == libc::ENODEV => return Ok(End::Gone),
                 r => r?,
             }
@@ -339,6 +354,8 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
             tr.feed(translate::EV_KEY, *k, ks.contains(KeyCode(*k)) as i32);
         }
     }
+    let rb = Arc::new(Mutex::new(Rumble::default()));
+    sh.rumbles.lock().unwrap().insert(info.path.clone(), (info.id.clone(), rb.clone()));
     let ff = dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_RUMBLE));
     let mut off = false;
     loop {
@@ -347,7 +364,7 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
             off = true;
             break;
         }
-        match session(&sh, &mut dev, &mut tr, ff, mode, epoch) {
+        match session(&sh, &rb, &mut dev, &mut tr, ff, mode, epoch) {
             Ok(End::Restart) => log!("{}: recriando virtual ({})", info.id, sh.cfg.lock().unwrap().mode.as_str()),
             Ok(End::Gone) => {
                 log!("{}: desconectado", info.id);
@@ -359,6 +376,7 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
             }
         }
     }
+    sh.rumbles.lock().unwrap().remove(&info.path);
     if off {
         // fecha o fd (solta o grab; o virtual e os efeitos FF já caíram com a sessão) e devolve as permissões
         drop(dev);
@@ -474,7 +492,21 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
             sh.debug.store(*v == "on", Ordering::Relaxed);
             format!("ok: debug {v} (veja: journalctl -u pad360 -f)")
         }
-        _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off".to_string(),
+        ["rumble"] | ["rumble", "reset"] => {
+            let reset = w.len() == 2;
+            let cfg = sh.cfg.lock().unwrap();
+            let mode = if cfg.rumble == RumbleMode::Adaptive { "adaptive" } else { "direct" };
+            let mut v: Vec<String> = sh.rumbles.lock().unwrap().iter().map(|(p, (id, r))| {
+                let mut r = r.lock().unwrap();
+                if reset {
+                    r.reset();
+                }
+                format!("{}  {id}  rumble={mode} levels={:?}  {}", p.display(), cfg.levels, r.status())
+            }).collect();
+            v.sort();
+            if v.is_empty() { format!("rumble={mode}; nenhum pad") } else { v.join("\n") }
+        }
+        _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]".to_string(),
     };
     writeln!(s, "{reply}")
 }
@@ -511,6 +543,7 @@ pub fn run() -> io::Result<()> {
         pads: Mutex::new(HashMap::new()),
         offlisted: Mutex::new(HashSet::new()),
         debug: AtomicBool::new(false),
+        rumbles: Mutex::new(HashMap::new()),
         maps: Mappings::load(),
         no_hide: config::no_hide(),
     });

@@ -28,19 +28,31 @@ impl Mode {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum RumbleMode {
+    /// Espalha a faixa usada pelo jogo em 5 níveis (src/rumble.rs).
+    Adaptive,
+    /// Repassa a magnitude como veio.
+    Direct,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
     pub mode: Mode,
     /// Pads de 1 motor: em FF_RUMBLE, strong = weak = max(strong, weak).
     pub merge_motors: bool,
+    pub rumble: RumbleMode,
+    /// Velocidade do motor (%) dos níveis 1..5; o 1 é o mínimo em que o motor gira.
+    pub levels: [u8; 5],
     /// "vvvv:pppp" (hex) de pads a ignorar.
     pub ignore: Vec<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { mode: Mode::Xinput, merge_motors: true, ignore: vec![] }
+        Config { mode: Mode::Xinput, merge_motors: true, rumble: RumbleMode::Adaptive, levels: crate::rumble::DEFAULT_LEVELS, ignore: vec![] }
     }
 }
 
@@ -101,5 +113,8 @@ mod tests {
             assert_eq!(back.mode, m);
         }
         assert_eq!(Mode::parse("x"), None);
+        assert_eq!(c.rumble, RumbleMode::Adaptive);
+        let c: Config = toml::from_str("rumble = \"direct\"\nlevels = [1, 2, 3, 4, 5]").unwrap();
+        assert_eq!((c.rumble, c.levels), (RumbleMode::Direct, [1, 2, 3, 4, 5]));
     }
 }

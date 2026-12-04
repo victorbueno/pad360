@@ -1,6 +1,7 @@
 mod config;
 mod daemon;
 mod mapping;
+mod rumble;
 mod translate;
 
 use std::io::{Read, Write};
@@ -38,7 +39,7 @@ fn main() {
             }
             0
         }
-        ["mode"] | ["mode", _] | ["debug", _] => match ask(&args.join(" ")) {
+        ["mode"] | ["mode", _] | ["debug", _] | ["rumble"] | ["rumble", _] => match ask(&args.join(" ")) {
             Ok(r) => {
                 print!("{r}");
                 i32::from(r.starts_with("erro"))
@@ -49,7 +50,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("uso: pad360 daemon | list | mode [xinput|dinput|off] | debug on|off");
+            eprintln!("uso: pad360 daemon | list | mode [xinput|dinput|off] | debug on|off | rumble [reset]");
             2
         }
     };

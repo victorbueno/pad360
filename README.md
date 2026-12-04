@@ -15,7 +15,10 @@ Nasceu do protótipo `pad-xbox` do repo omarchy-env (só o 0810:0001, mapeamento
    - Trocar em tempo de execução: `pad360 mode xinput|dinput|off` (recria/destrói o pad virtual).
 4. **Esconder o pad cru** em tempo de execução: `EVIOCGRAB` + `chmod 0600`/limpar ACL do `event*`/`js*` daquele pad (sem regra udev por modelo; o nó volta ao normal ao reconectar).
 5. **Rumble** nos dois modos: repasse de `FF_RUMBLE` (e periodic) com mapa de ids; pads de 1 motor recebem o maior dos dois.
-6. **Rumble adaptativo (ideia, a fazer depois de medir)**: classificar cada efeito em intenção, força 1–5 e duração curta/média/longa/contínua (pelo `replay.length` ou pelo tempo entre play e stop). Os limites de cada nível se ajustam durante o jogo, a partir da faixa de magnitudes que ele realmente manda (mín./máx. ou percentis acumulados), e cada nível vira uma velocidade de motor calibrada para o pad (abaixo de certa velocidade o motor não gira). Assim um jogo que só manda valores entre 40% e 60% ainda usa os 5 níveis.
+6. **Rumble** (`rumble = "adaptive" | "direct"`, padrão `adaptive`; `levels = [35, 50, 65, 80, 100]` = velocidade do motor em % dos níveis 1..5, o 1 é o mínimo em que o motor gira):
+   - **direct**: repassa a magnitude como veio (só `merge_motors`/conversão de ConstantForce).
+   - **adaptive** (`src/rumble.rs`): jogos como o NFSU mandam milhares de uploads numa faixa estreita (30–49%), e o motor parece sempre igual. Cada pad mantém um histograma (64 faixas) de `max(strong, weak)` dos uploads FF_RUMBLE (zero é ignorado; as contagens caem pela metade a cada 2000 amostras e tudo zera após 120 s sem upload). Com menos de 50 amostras repassa como veio; depois os percentis 20/40/60/80 definem os 5 níveis (cada um usado ~20% das vezes) e cada nível vira `levels[n]`. Efeitos curtos (`replay.length` < 200 ms) sobem um nível; a classe de duração (curto <200, médio <600, longo <2000, contínuo) fica só no status.
+   - `pad360 rumble` mostra por pad o modo, nº de amostras, limiares atuais e a tabela nível × duração; `pad360 rumble reset` zera. `pad360 debug on` loga também nível e classe.
 6. **Entrega**: serviço systemd de sistema + PKGBUILD (AUR).
 
 ## O que já se sabe (protótipo `pad-xbox`, Proton Experimental)
