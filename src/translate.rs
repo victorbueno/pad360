@@ -200,6 +200,7 @@ pub fn render(mode: Mode, l: &Logical) -> Vec<Ev> {
                 v.push((EV_ABS, c, l.get(d)));
             }
         }
+        Mode::Off => unreachable!("off não tem pad virtual"),
         Mode::Dinput => {
             for (i, d) in DIN_KEYS.iter().enumerate() {
                 let on = if d.is_trigger() { l.get(*d) >= 128 } else { l.get(*d) != 0 };
@@ -219,7 +220,7 @@ pub fn render(mode: Mode, l: &Logical) -> Vec<Ev> {
 pub fn abs_setup(mode: Mode, code: u16) -> (i32, i32, i32, i32) {
     match (mode, code) {
         (_, ABS_HAT0X | 0x11) => (-1, 1, 0, 0),
-        (Mode::Xinput, ABS_Z | ABS_RZ) | (Mode::Dinput, _) => (0, 255, 0, 0),
+        (Mode::Xinput, ABS_Z | ABS_RZ) | (Mode::Dinput | Mode::Off, _) => (0, 255, 0, 0),
         (Mode::Xinput, _) => (-32768, 32767, 16, 128),
     }
 }
@@ -229,6 +230,7 @@ pub fn identity(mode: Mode) -> (&'static str, u16, u16, u16) {
         Mode::Xinput => ("Microsoft X-Box 360 pad", 0x045e, 0x028e, 0x0110),
         // shortcut: 1209:0001 é o par de teste do pid.codes; precisa de PID próprio antes de publicar
         Mode::Dinput => ("pad360 DirectInput", 0x1209, 0x0001, 0x0100),
+        Mode::Off => unreachable!("off não tem pad virtual"),
     }
 }
 

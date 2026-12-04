@@ -46,6 +46,8 @@ pub struct Shared {
     /// Muda a cada troca de modo; as sessões recriam o pad virtual.
     epoch: AtomicU64,
     pads: Mutex<HashMap<PathBuf, PadInfo>>,
+    /// Pads só listados (modo off): sem thread nem fd aberto.
+    offlisted: Mutex<HashSet<PathBuf>>,
     maps: Mappings,
     no_hide: bool,
 }
@@ -314,8 +316,13 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
         }
     }
     let ff = dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_RUMBLE));
+    let mut off = false;
     loop {
         let (mode, epoch) = (sh.cfg.lock().unwrap().mode, sh.epoch.load(Ordering::Relaxed));
+        if mode == Mode::Off {
+            off = true;
+            break;
+        }
         match session(&sh, &mut dev, &mut tr, ff, mode, epoch) {
             Ok(End::Restart) => log!("{}: recriando virtual ({})", info.id, sh.cfg.lock().unwrap().mode.as_str()),
             Ok(End::Gone) => {
@@ -328,11 +335,39 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
             }
         }
     }
-    sh.pads.lock().unwrap().remove(&info.path);
+    if off {
+        // fecha o fd (solta o grab; o virtual e os efeitos FF já caíram com a sessão) e devolve as permissões
+        drop(dev);
+        log!("{}: modo off, pad cru liberado", info.id);
+        if !sh.no_hide {
+            restore(&info.path);
+        }
+        sh.offlisted.lock().unwrap().insert(info.path);
+    } else {
+        sh.pads.lock().unwrap().remove(&info.path);
+    }
+}
+
+/// Reaplica as regras do udev (input 0660 + ACL uaccess) no eventN e no jsN do pad.
+fn restore(event: &Path) {
+    let Some(n) = event.file_name() else { return };
+    let sys = Path::new("/sys/class/input").join(n).join("device");
+    match std::process::Command::new("udevadm").args(["trigger", "--action=change", "--settle"]).arg(&sys).status() {
+        Ok(s) if s.success() => {}
+        r => log!("udevadm trigger {}: {r:?}", sys.display()),
+    }
 }
 
 fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
     let cfg = sh.cfg.lock().unwrap().clone();
+    // pads só listados que sumiram, ou que voltam a ser assumidos fora do off
+    sh.offlisted.lock().unwrap().retain(|p| {
+        let keep = cfg.mode == Mode::Off && p.exists();
+        if !keep {
+            sh.pads.lock().unwrap().remove(p);
+        }
+        keep
+    });
     for path in event_nodes() {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         if known.contains(&name) || sh.pads.lock().unwrap().contains_key(&path) {
@@ -343,6 +378,12 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
             known.insert(name);
             continue;
         };
+        if cfg.mode == Mode::Off {
+            log!("pad (off): {}", info.line());
+            sh.pads.lock().unwrap().insert(path.clone(), info);
+            sh.offlisted.lock().unwrap().insert(path);
+            continue; // dev fecha aqui
+        }
         if let Err(e) = dev.grab() {
             log!("{}: EVIOCGRAB falhou ({e}); ignorando", path.display());
             known.insert(name);
@@ -386,7 +427,7 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
     let reply = match w.as_slice() {
         ["mode"] => sh.cfg.lock().unwrap().mode.as_str().to_string(),
         ["mode", m] => match Mode::parse(m) {
-            None => "erro: modo deve ser xinput ou dinput".to_string(),
+            None => "erro: modo deve ser xinput, dinput ou off".to_string(),
             Some(m) => {
                 let mut c = sh.cfg.lock().unwrap();
                 let mut msg = format!("ok: {}", m.as_str());
@@ -405,7 +446,7 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
             v.sort();
             if v.is_empty() { "nenhum pad".to_string() } else { v.join("\n") }
         }
-        _ => "erro: comandos: mode [xinput|dinput] | list".to_string(),
+        _ => "erro: comandos: mode [xinput|dinput|off] | list".to_string(),
     };
     writeln!(s, "{reply}")
 }
@@ -440,6 +481,7 @@ pub fn run() -> io::Result<()> {
         cfg: Mutex::new(cfg),
         epoch: AtomicU64::new(0),
         pads: Mutex::new(HashMap::new()),
+        offlisted: Mutex::new(HashSet::new()),
         maps: Mappings::load(),
         no_hide: config::no_hide(),
     });
@@ -454,14 +496,24 @@ pub fn run() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let mut known = HashSet::new();
+    let (mut seen, mut idle) = (sh.epoch.load(Ordering::Relaxed), 0);
     loop {
         scan(&sh, &mut known);
-        let mut p = libc::pollfd { fd: ifd, events: libc::POLLIN, revents: 0 };
-        // 10 s: nova tentativa para nós sem permissão no momento da criação
-        if unsafe { libc::poll(&mut p, 1, 10_000) } > 0 {
-            std::thread::sleep(Duration::from_millis(200)); // udev ajustar permissões
-            for n in drain_inotify(ifd) {
-                known.remove(&n);
+        // acorda a cada 500 ms para notar a troca de modo; a cada 10 s tenta de novo nós sem permissão
+        loop {
+            let mut p = libc::pollfd { fd: ifd, events: libc::POLLIN, revents: 0 };
+            let ev = unsafe { libc::poll(&mut p, 1, 500) } > 0;
+            let ep = sh.epoch.load(Ordering::Relaxed);
+            idle += 1;
+            if ev {
+                std::thread::sleep(Duration::from_millis(200)); // udev ajustar permissões
+                for n in drain_inotify(ifd) {
+                    known.remove(&n);
+                }
+            }
+            if ev || ep != seen || idle >= 20 {
+                (seen, idle) = (ep, 0);
+                break;
             }
         }
     }

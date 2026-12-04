@@ -6,6 +6,8 @@ use std::path::PathBuf;
 pub enum Mode {
     Xinput,
     Dinput,
+    /// Pad cru entregue ao sistema; o daemon só lista.
+    Off,
 }
 
 impl Mode {
@@ -13,12 +15,14 @@ impl Mode {
         match self {
             Mode::Xinput => "xinput",
             Mode::Dinput => "dinput",
+            Mode::Off => "off",
         }
     }
     pub fn parse(s: &str) -> Option<Mode> {
         match s {
             "xinput" => Some(Mode::Xinput),
             "dinput" => Some(Mode::Dinput),
+            "off" => Some(Mode::Off),
             _ => None,
         }
     }
@@ -90,5 +94,12 @@ mod tests {
         assert_eq!(c.ignore, ["0810:0001"]);
         assert_eq!(Config::default().mode, Mode::Xinput);
         assert!(toml::to_string(&c).unwrap().contains("mode = \"dinput\""));
+        for m in [Mode::Xinput, Mode::Dinput, Mode::Off] {
+            assert_eq!(Mode::parse(m.as_str()), Some(m));
+            let c = Config { mode: m, ..Config::default() };
+            let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert_eq!(back.mode, m);
+        }
+        assert_eq!(Mode::parse("x"), None);
     }
 }

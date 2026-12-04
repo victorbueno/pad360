@@ -49,7 +49,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("uso: pad360 daemon | list | mode [xinput|dinput]");
+            eprintln!("uso: pad360 daemon | list | mode [xinput|dinput|off]");
             2
         }
     };
