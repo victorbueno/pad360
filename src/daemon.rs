@@ -1,11 +1,11 @@
 use crate::config::{self, Config, Mode, RumbleMode};
-use crate::rumble::Rumble;
+use crate::rumble::{PlayGate, Rumble, Throttle};
 use crate::mapping::{Guid, Mappings, Mapping, Origin, guid, guid_hex};
 use crate::translate::{self, Caps, Ev, Logical, Translator, render};
 use evdev::uinput::VirtualDevice;
 use evdev::{
     AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventSummary, FFEffect, FFEffectCode,
-    FFEffectKind, InputEvent, InputId, KeyCode, UInputCode, UinputAbsSetup,
+    FFEffectData, FFEffectKind, InputEvent, InputId, KeyCode, UInputCode, UinputAbsSetup,
 };
 use evdev::raw_stream::RawDevice;
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 macro_rules! log {
     ($($a:tt)*) => { eprintln!($($a)*) };
@@ -229,7 +229,43 @@ fn emit_diff(vd: &mut VirtualDevice, prev: &mut Option<Vec<Ev>>, cur: Vec<Ev>) -
     if evs.is_empty() { Ok(()) } else { vd.emit(&evs) }
 }
 
-fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, FFEffect>) -> io::Result<()> {
+/// Efeito no pad real + último dado enviado (dedupe e limite de taxa dos updates).
+struct Fx {
+    eff: FFEffect,
+    th: Throttle<FFEffectData>,
+    gate: PlayGate,
+    /// replay.length do último upload (0 = infinito)
+    len: u16,
+}
+
+fn now_ms() -> u64 {
+    static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Aplica ao pad real os updates adiados cujo intervalo já venceu.
+fn flush_pending(rb: &Mutex<Rumble>, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
+    let now = now_ms();
+    for s in fx.values_mut() {
+        if s.gate.tick(now, s.len) {
+            rb.lock().unwrap().plays_sent += 1;
+            if let Err(e) = s.eff.play(1) {
+                if errno(&e) == libc::ENODEV { return Err(e) }
+                log!("keepalive FF falhou: {e}");
+            }
+        }
+        if let Some(d) = s.th.tick(now) {
+            rb.lock().unwrap().sent += 1;
+            if let Err(e) = s.eff.update(d) {
+                if errno(&e) == libc::ENODEV { return Err(e) }
+                log!("update FF falhou: {e}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
     let evs: Vec<InputEvent> = match vd.fetch_events() {
         Ok(i) => i.collect(),
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
@@ -247,23 +283,39 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut Virt
                     constant_to_rumble(&mut data.kind); // replay e trigger seguem como vieram
                 }
                 let cfg = sh.cfg.lock().unwrap().clone();
-                if cfg.merge_motors {
-                    merge_motors(&mut data.kind);
-                }
                 let mut lvl = None;
+                // adaptive: o perfil do nível define os dois motores e ignora merge_motors (exceto no aquecimento)
                 if let (RumbleMode::Adaptive, FFEffectKind::Rumble { strong_magnitude: s, weak_magnitude: w }) = (cfg.rumble, &mut data.kind) {
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    let o = rb.lock().unwrap().process(now, *s, *w, data.replay.length, &cfg.levels);
+                    let o = rb.lock().unwrap().process(now, *s, *w, data.replay.length, &cfg.levels.0);
                     (*s, *w, lvl) = o;
+                }
+                if cfg.merge_motors && lvl.is_none() {
+                    merge_motors(&mut data.kind);
+                }
+                if matches!(data.kind, FFEffectKind::Rumble { .. }) {
+                    rb.lock().unwrap().recv += 1;
                 }
                 let after = before.as_ref().map(|_| match lvl {
                     Some((l, c)) => format!("{:?} nível={l} classe={}", data.kind, crate::rumble::CLASSES[c]),
                     None => format!("{:?}", data.kind),
                 });
+                let rumble = matches!(data.kind, FFEffectKind::Rumble { .. });
+                let len = data.replay.length;
                 let r = match fx.get_mut(&vid) {
-                    Some(f) => f.update(data),
-                    None => dev.upload_ff_effect(data).map(|f| {
-                        fx.insert(vid, f);
+                    Some(s) => {
+                        s.len = len;
+                        match s.th.offer(now_ms(), data) {
+                            Some(d) => {
+                                rb.lock().unwrap().sent += u64::from(rumble);
+                                s.eff.update(d)
+                            }
+                            None => Ok(()), // igual ao enviado ou adiado: responde sucesso ao virtual
+                        }
+                    }
+                    None => dev.upload_ff_effect(data).map(|eff| {
+                        rb.lock().unwrap().sent += u64::from(rumble);
+                        fx.insert(vid, Fx { eff, th: Throttle::new(data, now_ms()), gate: PlayGate::default(), len });
                     }),
                 };
                 if let Err(e) = &r {
@@ -285,8 +337,21 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut Virt
                 }
                 let r = if code == FFEffectCode::FF_GAIN {
                     dev.set_ff_gain(value as u16)
-                } else if let Some(f) = fx.get_mut(&(code.0 as i16)) {
-                    f.play(value)
+                } else if let Some(s) = fx.get_mut(&(code.0 as i16)) {
+                    if value > 0 {
+                        let mut c = rb.lock().unwrap();
+                        c.plays_recv += 1;
+                        if s.gate.play(now_ms(), s.len) {
+                            c.plays_sent += 1;
+                            drop(c);
+                            s.eff.play(value)
+                        } else {
+                            Ok(()) // efeito real ainda tocando: o keepalive reinicia perto do fim
+                        }
+                    } else {
+                        s.gate.stop();
+                        s.eff.play(value)
+                    }
                 } else {
                     Ok(())
                 };
@@ -304,7 +369,7 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut Virt
 fn session(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
     let mut vd = make_virtual(mode, ff)?;
     set_nonblock(vd.as_raw_fd());
-    let mut fx: HashMap<i16, FFEffect> = HashMap::new();
+    let mut fx: HashMap<i16, Fx> = HashMap::new();
     let mut prev = None;
     emit_diff(&mut vd, &mut prev, render(mode, &tr.logical()))?;
     loop {
@@ -315,7 +380,7 @@ fn session(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, tr: &mut Transl
             libc::pollfd { fd: dev.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: vd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
         ];
-        if unsafe { libc::poll(fds.as_mut_ptr(), 2, 250) } < 0 {
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, 50) } < 0 {
             let e = io::Error::last_os_error();
             if e.kind() == io::ErrorKind::Interrupted { continue }
             return Err(e);
@@ -337,6 +402,10 @@ fn session(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, tr: &mut Transl
                 Err(e) if errno(&e) == libc::ENODEV => return Ok(End::Gone),
                 r => r?,
             }
+        }
+        match flush_pending(rb, &mut fx) {
+            Err(e) if errno(&e) == libc::ENODEV => return Ok(End::Gone),
+            r => r?,
         }
     }
 }
@@ -501,7 +570,7 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
                 if reset {
                     r.reset();
                 }
-                format!("{}  {id}  rumble={mode} levels={:?}  {}", p.display(), cfg.levels, r.status())
+                format!("{}  {id}  rumble={mode} levels={:?}  {}", p.display(), cfg.levels.0, r.status())
             }).collect();
             v.sort();
             if v.is_empty() { format!("rumble={mode}; nenhum pad") } else { v.join("\n") }
