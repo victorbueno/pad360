@@ -486,6 +486,46 @@ fn recycle(event: &Path) {
     udevadm(&["trigger", "--action=add", "--settle"], &p);
 }
 
+/// Sobe de `start` até o diretório do dispositivo USB (tem `authorized` e `idVendor`; as interfaces só têm `authorized`).
+fn find_usb_dir(start: &Path) -> Option<PathBuf> {
+    start.ancestors().find(|d| d.join("authorized").is_file() && d.join("idVendor").exists()).map(Path::to_path_buf)
+}
+
+/// Só reconecta dispositivo USB cujas interfaces são todas HID (classe 03): nunca hub, disco
+/// (o disco raiz pode ser USB) ou dispositivo composto com outra função.
+fn only_hid(dir: &Path) -> bool {
+    let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else { return false };
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    let classes: Vec<String> = rd
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{name}:")))
+        .filter_map(|e| std::fs::read_to_string(e.path().join("bInterfaceClass")).ok())
+        .map(|c| c.trim().to_string())
+        .collect();
+    !classes.is_empty() && classes.iter().all(|c| c == "03")
+}
+
+/// Replug de verdade no kernel (authorized 0 -> 1): todo fd aberto no nó antigo recebe ENODEV e o pad
+/// reaparece com nó novo, já 0600 pela regra. `false` (sem USB, ex. Bluetooth): cai no remove/add sintético.
+fn replug(event: &Path) -> bool {
+    let usb = event.file_name().and_then(|n| std::fs::canonicalize(Path::new("/sys/class/input").join(n).join("device")).ok());
+    let Some(dir) = usb.as_deref().and_then(find_usb_dir).filter(|d| only_hid(d)) else {
+        log!("{}: replug indisponível; usando remove/add sintético", event.display());
+        recycle(event);
+        return false;
+    };
+    log!("replug usb {}", dir.display());
+    let auth = dir.join("authorized");
+    for v in ["0", "1"] {
+        if let Err(e) = std::fs::write(&auth, v) {
+            log!("replug {}: {e}", auth.display());
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    true
+}
+
 /// Texto da regra: uma linha por vendor:product assumido, depois do 70-uaccess e antes do 73-seat-late.
 fn rule_text(ids: &BTreeSet<String>) -> String {
     let mut s = String::from("# gerado pelo pad360 (daemon em xinput/dinput); apagado em off e ao sair\n");
@@ -569,12 +609,18 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
         keep
     });
     // saiu do off: fecha o fd que Steam/SDL abriram no pad cru antes de assumir
+    // (o nó novo aparece pelo inotify; o velho é ignorado nesta varredura)
+    let mut replugged = HashSet::new();
     if !sh.no_hide {
-        leaving.iter().for_each(|p| recycle(p));
+        for p in leaving {
+            if replug(&p) {
+                replugged.insert(p);
+            }
+        }
     }
     for path in event_nodes() {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if known.contains(&name) || sh.pads.lock().unwrap().contains_key(&path) {
+        if known.contains(&name) || replugged.contains(&path) || sh.pads.lock().unwrap().contains_key(&path) {
             continue;
         }
         let Ok(mut dev) = RawDevice::open(&path) else { continue }; // sem permissão: tenta de novo na próxima varredura
@@ -759,6 +805,39 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
     use evdev::FFEnvelope;
+
+    #[test]
+    fn usb_dir() {
+        let t = std::env::temp_dir().join(format!("pad360-usb-{}", std::process::id()));
+        let iface = t.join("usb1/1-2/1-2:1.0/input/input5");
+        std::fs::create_dir_all(&iface).unwrap();
+        let usb = t.join("usb1/1-2");
+        for f in [usb.join("authorized"), usb.join("idVendor"), t.join("usb1/1-2/1-2:1.0/authorized")] {
+            std::fs::write(f, "1").unwrap();
+        }
+        assert_eq!(find_usb_dir(&iface), Some(usb)); // pula a interface (só `authorized`)
+        assert_eq!(find_usb_dir(&t.join("usb1/1-2/1-2:1.0/input")), find_usb_dir(&iface));
+        let bt = t.join("bt/hci0/input7");
+        std::fs::create_dir_all(&bt).unwrap();
+        assert_eq!(find_usb_dir(&bt), None);
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn only_hid_guard() {
+        let base = std::env::temp_dir().join(format!("pad360-hid-{}", std::process::id()));
+        let dev = base.join("1-2");
+        for (i, c) in [("1-2:1.0", "03"), ("1-2:1.1", "03")] {
+            std::fs::create_dir_all(dev.join(i)).unwrap();
+            std::fs::write(dev.join(i).join("bInterfaceClass"), format!("{c}\n")).unwrap();
+        }
+        assert!(only_hid(&dev));
+        std::fs::create_dir_all(dev.join("1-2:1.2")).unwrap();
+        std::fs::write(dev.join("1-2:1.2").join("bInterfaceClass"), "08\n").unwrap(); // mass storage
+        assert!(!only_hid(&dev));
+        assert!(!only_hid(&base.join("vazio")));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn rule() {
