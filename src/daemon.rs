@@ -176,12 +176,21 @@ fn make_virtual(mode: Mode, ff: bool) -> io::Result<VirtualDevice> {
     if ff {
         let mut s = AttributeSet::<FFEffectCode>::new();
         for c in [FFEffectCode::FF_RUMBLE, FFEffectCode::FF_PERIODIC, FFEffectCode::FF_SQUARE,
-            FFEffectCode::FF_TRIANGLE, FFEffectCode::FF_SINE, FFEffectCode::FF_GAIN] {
+            FFEffectCode::FF_TRIANGLE, FFEffectCode::FF_SINE, FFEffectCode::FF_GAIN, FFEffectCode::FF_CONSTANT] {
             s.insert(c);
         }
         b = b.with_ff(&s)?.with_ff_effects_max(16);
     }
     b.build()
+}
+
+/// ConstantForce (ex.: NFSU.Vibration) vira rumble num pad que só tem FF_RUMBLE.
+/// shortcut: envelope (attack/fade) ignorado; só |level| vira a intensidade dos dois motores.
+fn constant_to_rumble(k: &mut FFEffectKind) {
+    if let FFEffectKind::Constant { level, .. } = k {
+        let m = (i32::from(*level).unsigned_abs() * 2).min(0xFFFF) as u16;
+        *k = FFEffectKind::Rumble { strong_magnitude: m, weak_magnitude: m };
+    }
 }
 
 fn merge_motors(k: &mut FFEffectKind) {
@@ -224,6 +233,9 @@ fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut 
                 let mut up = vd.process_ff_upload(e)?;
                 let vid = up.effect_id(); // id virtual do efeito (não o request id)
                 let mut data = up.effect();
+                if !dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_CONSTANT)) {
+                    constant_to_rumble(&mut data.kind); // replay e trigger seguem como vieram
+                }
                 if sh.cfg.lock().unwrap().merge_motors {
                     merge_motors(&mut data.kind);
                 }
@@ -522,6 +534,16 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evdev::FFEnvelope;
+
+    #[test]
+    fn constant() {
+        for (l, m) in [(0, 0), (16384, 32768), (-16384, 32768), (32767, 65534), (-32767, 65534), (-32768, 65535)] {
+            let mut k = FFEffectKind::Constant { level: l, envelope: FFEnvelope { attack_length: 0, attack_level: 0, fade_length: 0, fade_level: 0 } };
+            constant_to_rumble(&mut k);
+            assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: a, weak_magnitude: b } if a == m && b == m), "{l}");
+        }
+    }
 
     #[test]
     fn merge() {
