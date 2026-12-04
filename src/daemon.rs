@@ -14,7 +14,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -48,6 +48,8 @@ pub struct Shared {
     pads: Mutex<HashMap<PathBuf, PadInfo>>,
     /// Pads só listados (modo off): sem thread nem fd aberto.
     offlisted: Mutex<HashSet<PathBuf>>,
+    /// `pad360 debug on`: loga cada efeito FF (antes/depois da conversão) e cada play.
+    debug: AtomicBool,
     maps: Mappings,
     no_hide: bool,
 }
@@ -234,12 +236,15 @@ fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut 
                 let mut up = vd.process_ff_upload(e)?;
                 let vid = up.effect_id(); // id virtual do efeito (não o request id)
                 let mut data = up.effect();
+                let debug = sh.debug.load(Ordering::Relaxed);
+                let before = debug.then(|| format!("{:?} len={}ms", data.kind, data.replay.length));
                 if !dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_CONSTANT)) {
                     constant_to_rumble(&mut data.kind); // replay e trigger seguem como vieram
                 }
                 if sh.cfg.lock().unwrap().merge_motors {
                     merge_motors(&mut data.kind);
                 }
+                let after = before.as_ref().map(|_| format!("{:?}", data.kind));
                 let r = match fx.get_mut(&vid) {
                     Some(f) => f.update(data),
                     None => dev.upload_ff_effect(data).map(|f| {
@@ -249,6 +254,9 @@ fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut 
                 if let Err(e) = &r {
                     log!("upload FF falhou: {e}");
                 }
+                if let (Some(b), Some(a)) = (before, after) {
+                    log!("ff upload v{vid}: {b} -> {a}");
+                }
                 up.set_retval(r.map_or_else(|e| -errno(&e), |_| 0));
             }
             EventSummary::UInput(e, UInputCode::UI_FF_ERASE, _) => {
@@ -257,6 +265,9 @@ fn handle_ff(sh: &Shared, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut 
                 er.set_retval(0);
             }
             EventSummary::ForceFeedback(_, code, value) => {
+                if sh.debug.load(Ordering::Relaxed) {
+                    log!("ff play v{} = {value}", code.0);
+                }
                 let r = if code == FFEffectCode::FF_GAIN {
                     dev.set_ff_gain(value as u16)
                 } else if let Some(f) = fx.get_mut(&(code.0 as i16)) {
@@ -459,7 +470,11 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
             v.sort();
             if v.is_empty() { "nenhum pad".to_string() } else { v.join("\n") }
         }
-        _ => "erro: comandos: mode [xinput|dinput|off] | list".to_string(),
+        ["debug", v @ ("on" | "off")] => {
+            sh.debug.store(*v == "on", Ordering::Relaxed);
+            format!("ok: debug {v} (veja: journalctl -u pad360 -f)")
+        }
+        _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off".to_string(),
     };
     writeln!(s, "{reply}")
 }
@@ -495,6 +510,7 @@ pub fn run() -> io::Result<()> {
         epoch: AtomicU64::new(0),
         pads: Mutex::new(HashMap::new()),
         offlisted: Mutex::new(HashSet::new()),
+        debug: AtomicBool::new(false),
         maps: Mappings::load(),
         no_hide: config::no_hide(),
     });
