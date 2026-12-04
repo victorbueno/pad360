@@ -57,6 +57,10 @@ pub fn mappings_path() -> PathBuf {
 pub fn socket_path() -> PathBuf {
     env_path("PAD360_SOCKET", "/run/pad360.sock")
 }
+/// Regra udev em tempo de execução que esconde os pads assumidos (aplica de novo o 0600 a cada add).
+pub fn udev_rule_path() -> PathBuf {
+    env_path("PAD360_UDEV_RULE", "/run/udev/rules.d/71-pad360.rules")
+}
 /// Teste sem root: não faz chown/chmod nos nós nem chown no socket.
 pub fn no_hide() -> bool {
     std::env::var_os("PAD360_NO_HIDE").is_some()

@@ -8,7 +8,7 @@ use evdev::{
     FFEffectData, FFEffectKind, InputEvent, InputId, KeyCode, UInputCode, UinputAbsSetup,
 };
 use evdev::raw_stream::RawDevice;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::CString;
 use std::io::{self, BufRead, Write};
 use std::os::fd::AsRawFd;
@@ -53,6 +53,8 @@ pub struct Shared {
     offlisted: Mutex<HashSet<PathBuf>>,
     /// `pad360 debug on`: loga cada efeito FF (antes/depois da conversão) e cada play.
     debug: AtomicBool,
+    /// Ids "vvvv:pppp" hoje na regra udev (vazio = arquivo apagado).
+    rule: Mutex<BTreeSet<String>>,
     /// Contadores de FF por pad real (path -> id, estado).
     rumbles: Mutex<HashMap<PathBuf, RumbleSlot>>,
     maps: Mappings,
@@ -449,26 +451,127 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
     }
 }
 
-/// Reaplica as regras do udev (input 0660 + ACL uaccess) no eventN e no jsN do pad.
-fn restore(event: &Path) {
-    let Some(n) = event.file_name() else { return };
-    let sys = Path::new("/sys/class/input").join(n).join("device");
-    match std::process::Command::new("udevadm").args(["trigger", "--action=change", "--settle"]).arg(&sys).status() {
-        Ok(s) if s.success() => {}
-        r => log!("udevadm trigger {}: {r:?}", sys.display()),
+/// Syspaths a disparar no udev: o input device (pai do eventN), o eventN e os jsN irmãos.
+fn syspaths(event: &Path) -> Vec<PathBuf> {
+    let Some(n) = event.file_name() else { return vec![] };
+    let class = Path::new("/sys/class/input");
+    let dev = class.join(n).join("device");
+    let mut v = vec![dev.clone(), class.join(n)];
+    for e in std::fs::read_dir(&dev).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        if name.to_string_lossy().strip_prefix("js").is_some_and(|r| r.parse::<u32>().is_ok()) {
+            v.push(class.join(name));
+        }
     }
+    v
+}
+
+fn udevadm(args: &[&str], paths: &[PathBuf]) {
+    match std::process::Command::new("udevadm").args(args).args(paths).status() {
+        Ok(s) if s.success() => {}
+        r => log!("udevadm {} {paths:?}: {r:?}", args.join(" ")),
+    }
+}
+
+/// Reaplica as regras do udev (input 0660 + ACL uaccess) no eventN e no jsN do pad.
+/// Só devolve as permissões depois que a regra de esconder foi apagada.
+fn restore(event: &Path) {
+    udevadm(&["trigger", "--action=change", "--settle"], &syspaths(event));
+}
+
+/// Remove+add sintéticos: Steam/SDL/libinput fecham o fd do pad cru e o add reaplica as regras (agora 0600).
+fn recycle(event: &Path) {
+    let p = syspaths(event);
+    udevadm(&["trigger", "--action=remove"], &p);
+    udevadm(&["trigger", "--action=add", "--settle"], &p);
+}
+
+/// Texto da regra: uma linha por vendor:product assumido, depois do 70-uaccess e antes do 73-seat-late.
+fn rule_text(ids: &BTreeSet<String>) -> String {
+    let mut s = String::from("# gerado pelo pad360 (daemon em xinput/dinput); apagado em off e ao sair\n");
+    for id in ids {
+        let Some((v, p)) = id.split_once(':') else { continue };
+        s += &format!(
+            "SUBSYSTEM==\"input\", KERNEL==\"event*|js*\", ATTRS{{idVendor}}==\"{v}\", ATTRS{{idProduct}}==\"{p}\", GROUP=\"root\", MODE=\"0600\", TAG-=\"uaccess\"\n"
+        );
+    }
+    s
+}
+
+/// Grava (ou apaga, se vazio) a regra e recarrega o udev. Sem efeito com PAD360_NO_HIDE.
+fn set_rule(sh: &Shared, ids: BTreeSet<String>) {
+    if sh.no_hide {
+        return;
+    }
+    let mut cur = sh.rule.lock().unwrap();
+    let path = config::udev_rule_path();
+    let existed = path.exists();
+    if *cur == ids && (existed == !ids.is_empty()) {
+        return;
+    }
+    if ids.is_empty() {
+        if let Err(e) = std::fs::remove_file(&path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            log!("regra udev {}: {e}", path.display());
+        }
+    } else {
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Err(e) = std::fs::write(&path, rule_text(&ids)) {
+            log!("regra udev {}: {e}", path.display());
+        }
+    }
+    *cur = ids;
+    udevadm(&["control", "--reload"], &[]);
+}
+
+fn rule_add(sh: &Shared, id: &str) {
+    let mut ids = sh.rule.lock().unwrap().clone();
+    if ids.insert(id.to_string()) {
+        set_rule(sh, ids);
+    }
+}
+
+/// Ids de todos os pads conhecidos (assumidos ou só listados).
+fn known_ids(sh: &Shared) -> BTreeSet<String> {
+    sh.pads.lock().unwrap().values().map(|p| p.id.clone()).collect()
+}
+
+static TERM: AtomicBool = AtomicBool::new(false);
+extern "C" fn on_term(_: libc::c_int) {
+    TERM.store(true, Ordering::Relaxed);
+}
+
+/// SIGTERM/SIGINT: apaga a regra e devolve as permissões dos pads.
+fn shutdown(sh: &Shared) -> ! {
+    log!("pad360: encerrando");
+    set_rule(sh, BTreeSet::new());
+    if !sh.no_hide {
+        for p in sh.pads.lock().unwrap().keys() {
+            restore(p);
+        }
+    }
+    std::process::exit(0);
 }
 
 fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
     let cfg = sh.cfg.lock().unwrap().clone();
     // pads só listados que sumiram, ou que voltam a ser assumidos fora do off
+    let mut leaving = vec![];
     sh.offlisted.lock().unwrap().retain(|p| {
         let keep = cfg.mode == Mode::Off && p.exists();
         if !keep {
             sh.pads.lock().unwrap().remove(p);
+            if p.exists() {
+                leaving.push(p.clone());
+            }
         }
         keep
     });
+    // saiu do off: fecha o fd que Steam/SDL abriram no pad cru antes de assumir
+    if !sh.no_hide {
+        leaving.iter().for_each(|p| recycle(p));
+    }
     for path in event_nodes() {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         if known.contains(&name) || sh.pads.lock().unwrap().contains_key(&path) {
@@ -485,6 +588,7 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
             sh.offlisted.lock().unwrap().insert(path);
             continue; // dev fecha aqui
         }
+        rule_add(sh, &info.id); // antes do grab: nós novos já nascem 0600
         if let Err(e) = dev.grab() {
             log!("{}: EVIOCGRAB falhou ({e}); ignorando", path.display());
             known.insert(name);
@@ -534,6 +638,8 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
                 let mut msg = format!("ok: {}", m.as_str());
                 if c.mode != m {
                     c.mode = m;
+                    // regra udev antes de acordar as threads/scan (que fazem o trigger e o grab)
+                    set_rule(sh, if m == Mode::Off { BTreeSet::new() } else { known_ids(sh) });
                     if let Err(e) = c.save() {
                         msg += &format!(" (aviso: config não gravada: {e})");
                     }
@@ -600,10 +706,18 @@ pub fn run() -> io::Result<()> {
         pads: Mutex::new(HashMap::new()),
         offlisted: Mutex::new(HashSet::new()),
         debug: AtomicBool::new(false),
+        rule: Mutex::new(BTreeSet::new()),
         rumbles: Mutex::new(HashMap::new()),
         maps: Mappings::load(),
         no_hide: config::no_hide(),
     });
+    if sh.cfg.lock().unwrap().mode == Mode::Off {
+        set_rule(&sh, BTreeSet::new()); // sobra de um daemon que morreu sem limpar
+    }
+    unsafe {
+        libc::signal(libc::SIGTERM, on_term as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_term as *const () as libc::sighandler_t);
+    }
     let sh2 = sh.clone();
     std::thread::spawn(move || {
         if let Err(e) = serve(sh2) {
@@ -622,6 +736,9 @@ pub fn run() -> io::Result<()> {
         loop {
             let mut p = libc::pollfd { fd: ifd, events: libc::POLLIN, revents: 0 };
             let ev = unsafe { libc::poll(&mut p, 1, 500) } > 0;
+            if TERM.load(Ordering::Relaxed) {
+                shutdown(&sh);
+            }
             let ep = sh.epoch.load(Ordering::Relaxed);
             idle += 1;
             if ev {
@@ -642,6 +759,15 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
     use evdev::FFEnvelope;
+
+    #[test]
+    fn rule() {
+        let ids: BTreeSet<String> = ["0810:0001".to_string(), "1234:abcd".to_string()].into();
+        let t = rule_text(&ids);
+        assert!(t.contains(r#"SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{idVendor}=="0810", ATTRS{idProduct}=="0001", GROUP="root", MODE="0600", TAG-="uaccess""#));
+        assert_eq!(t.lines().filter(|l| l.starts_with("SUBSYSTEM")).count(), 2);
+        assert_eq!(rule_text(&BTreeSet::new()).lines().count(), 1); // só o comentário
+    }
 
     #[test]
     fn constant() {
