@@ -30,7 +30,7 @@ Nasceu do protótipo `pad-xbox` do repo omarchy-env (só o 0810:0001, mapeamento
 
 ## Fatia 1 (implementada)
 
-- `pad360 daemon | list | mode [xinput|dinput|off]`; unit systemd em `dist/pad360.service`. Config em `/etc/pad360/config.toml` (`mode`, `merge_motors`, `ignore`), mapeamentos do usuário em `/etc/pad360/mappings.txt`, socket `/run/pad360.sock` (root:input 0660).
+- `pad360 daemon | list | mode [xinput|dinput|off]`; unit systemd em `dist/pad360.service`. Config em `/etc/pad360/config.toml` (`mode`, `merge_motors` — padrão true: todo rumble no motor forte, o fraco desligado —, `ignore`), mapeamentos do usuário em `/etc/pad360/mappings.txt`, socket `/run/pad360.sock` (root:input 0660).
 - `data/gamecontrollerdb.txt`: cópia de https://github.com/mdqinc/SDL_GameControllerDB (`gamecontrollerdb.txt`, branch master) baixada em 2026-12-03, licença zlib (Copyright SDL_GameControllerDB contributors). `data/overrides.txt` vence o db: o db tem L1/R1 e L2/R2 trocados para o `0810:0001` v0110 (verificado em hardware).
 - Para testar sem root: `PAD360_NO_HIDE=1 PAD360_SOCKET=$XDG_RUNTIME_DIR/pad360.sock PAD360_CONFIG=/tmp/c.toml pad360 daemon` (`PAD360_ALLOW_VIRTUAL=1` aceita pads criados via uinput).
 - Parar o daemon não restaura permissões do nó escondido; ele volta ao normal ao reconectar o pad.

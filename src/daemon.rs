@@ -185,19 +185,20 @@ fn make_virtual(mode: Mode, ff: bool) -> io::Result<VirtualDevice> {
 }
 
 /// ConstantForce (ex.: NFSU.Vibration) vira rumble num pad que só tem FF_RUMBLE.
-/// shortcut: envelope (attack/fade) ignorado; só |level| vira a intensidade dos dois motores.
+/// Vai só para o motor forte (grande, de velocidade variável); o fraco de pads PlayStation só liga/desliga.
+/// shortcut: envelope (attack/fade) ignorado; só |level| vira a intensidade.
 fn constant_to_rumble(k: &mut FFEffectKind) {
     if let FFEffectKind::Constant { level, .. } = k {
         let m = (i32::from(*level).unsigned_abs() * 2).min(0xFFFF) as u16;
-        *k = FFEffectKind::Rumble { strong_magnitude: m, weak_magnitude: m };
+        *k = FFEffectKind::Rumble { strong_magnitude: m, weak_magnitude: 0 };
     }
 }
 
+/// Tudo no motor forte: no DualShock o fraco só liga/desliga, e ligado ao máximo achata a vibração.
 fn merge_motors(k: &mut FFEffectKind) {
     if let FFEffectKind::Rumble { strong_magnitude: s, weak_magnitude: w } = k {
-        let m = (*s).max(*w);
-        *s = m;
-        *w = m;
+        *s = (*s).max(*w);
+        *w = 0;
     }
 }
 
@@ -541,7 +542,7 @@ mod tests {
         for (l, m) in [(0, 0), (16384, 32768), (-16384, 32768), (32767, 65534), (-32767, 65534), (-32768, 65535)] {
             let mut k = FFEffectKind::Constant { level: l, envelope: FFEnvelope { attack_length: 0, attack_level: 0, fade_length: 0, fade_level: 0 } };
             constant_to_rumble(&mut k);
-            assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: a, weak_magnitude: b } if a == m && b == m), "{l}");
+            assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: a, weak_magnitude: b } if a == m && b == 0), "{l}");
         }
     }
 
@@ -549,7 +550,7 @@ mod tests {
     fn merge() {
         let mut k = FFEffectKind::Rumble { strong_magnitude: 100, weak_magnitude: 40000 };
         merge_motors(&mut k);
-        assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: 40000, weak_magnitude: 40000 }));
+        assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: 40000, weak_magnitude: 0 }));
         let mut k = FFEffectKind::Damper;
         merge_motors(&mut k);
         assert!(matches!(k, FFEffectKind::Damper));
