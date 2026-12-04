@@ -1,5 +1,5 @@
-use crate::config::{self, Config, Mode, RumbleMode};
-use crate::rumble::{PlayGate, Rumble, Throttle};
+use crate::config::{self, Config, Mode};
+use crate::rumble::{PlayGate, Stats, Throttle};
 use crate::mapping::{Guid, Mappings, Mapping, Origin, guid, guid_hex};
 use crate::translate::{self, Caps, Ev, Logical, Translator, render};
 use evdev::uinput::VirtualDevice;
@@ -17,7 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 macro_rules! log {
     ($($a:tt)*) => { eprintln!($($a)*) };
@@ -42,7 +42,7 @@ impl PadInfo {
     }
 }
 
-type RumbleSlot = (String, Arc<Mutex<Rumble>>);
+type RumbleSlot = (String, Arc<Mutex<Stats>>);
 
 pub struct Shared {
     cfg: Mutex<Config>,
@@ -53,7 +53,7 @@ pub struct Shared {
     offlisted: Mutex<HashSet<PathBuf>>,
     /// `pad360 debug on`: loga cada efeito FF (antes/depois da conversão) e cada play.
     debug: AtomicBool,
-    /// Estado do rumble adaptativo por pad real (path -> id, estado).
+    /// Contadores de FF por pad real (path -> id, estado).
     rumbles: Mutex<HashMap<PathBuf, RumbleSlot>>,
     maps: Mappings,
     no_hide: bool,
@@ -244,7 +244,7 @@ fn now_ms() -> u64 {
 }
 
 /// Aplica ao pad real os updates adiados cujo intervalo já venceu.
-fn flush_pending(rb: &Mutex<Rumble>, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
+fn flush_pending(rb: &Mutex<Stats>, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
     let now = now_ms();
     for s in fx.values_mut() {
         if s.gate.tick(now, s.len) {
@@ -265,7 +265,7 @@ fn flush_pending(rb: &Mutex<Rumble>, fx: &mut HashMap<i16, Fx>) -> io::Result<()
     Ok(())
 }
 
-fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
+fn handle_ff(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
     let evs: Vec<InputEvent> = match vd.fetch_events() {
         Ok(i) => i.collect(),
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
@@ -283,23 +283,13 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut Virt
                     constant_to_rumble(&mut data.kind); // replay e trigger seguem como vieram
                 }
                 let cfg = sh.cfg.lock().unwrap().clone();
-                let mut lvl = None;
-                // adaptive: o perfil do nível define os dois motores e ignora merge_motors (exceto no aquecimento)
-                if let (RumbleMode::Adaptive, FFEffectKind::Rumble { strong_magnitude: s, weak_magnitude: w }) = (cfg.rumble, &mut data.kind) {
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    let o = rb.lock().unwrap().process(now, *s, *w, data.replay.length, &cfg.levels.0);
-                    (*s, *w, lvl) = o;
-                }
-                if cfg.merge_motors && lvl.is_none() {
+                if cfg.merge_motors {
                     merge_motors(&mut data.kind);
                 }
                 if matches!(data.kind, FFEffectKind::Rumble { .. }) {
                     rb.lock().unwrap().recv += 1;
                 }
-                let after = before.as_ref().map(|_| match lvl {
-                    Some((l, c)) => format!("{:?} nível={l} classe={}", data.kind, crate::rumble::CLASSES[c]),
-                    None => format!("{:?}", data.kind),
-                });
+                let after = before.as_ref().map(|_| format!("{:?}", data.kind));
                 let rumble = matches!(data.kind, FFEffectKind::Rumble { .. });
                 let len = data.replay.length;
                 let r = match fx.get_mut(&vid) {
@@ -366,7 +356,7 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, vd: &mut Virt
     Ok(())
 }
 
-fn session(sh: &Shared, rb: &Mutex<Rumble>, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
+fn session(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
     let mut vd = make_virtual(mode, ff)?;
     set_nonblock(vd.as_raw_fd());
     let mut fx: HashMap<i16, Fx> = HashMap::new();
@@ -423,7 +413,7 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
             tr.feed(translate::EV_KEY, *k, ks.contains(KeyCode(*k)) as i32);
         }
     }
-    let rb = Arc::new(Mutex::new(Rumble::default()));
+    let rb = Arc::new(Mutex::new(Stats::default()));
     sh.rumbles.lock().unwrap().insert(info.path.clone(), (info.id.clone(), rb.clone()));
     let ff = dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_RUMBLE));
     let mut off = false;
@@ -563,17 +553,15 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
         }
         ["rumble"] | ["rumble", "reset"] => {
             let reset = w.len() == 2;
-            let cfg = sh.cfg.lock().unwrap();
-            let mode = if cfg.rumble == RumbleMode::Adaptive { "adaptive" } else { "direct" };
             let mut v: Vec<String> = sh.rumbles.lock().unwrap().iter().map(|(p, (id, r))| {
                 let mut r = r.lock().unwrap();
                 if reset {
-                    r.reset();
+                    *r = Stats::default();
                 }
-                format!("{}  {id}  rumble={mode} levels={:?}  {}", p.display(), cfg.levels.0, r.status())
+                format!("{}  {id}  {}", p.display(), r.status())
             }).collect();
             v.sort();
-            if v.is_empty() { format!("rumble={mode}; nenhum pad") } else { v.join("\n") }
+            if v.is_empty() { "nenhum pad".to_string() } else { v.join("\n") }
         }
         _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]".to_string(),
     };

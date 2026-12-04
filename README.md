@@ -15,19 +15,17 @@ Nasceu do protótipo `pad-xbox` do repo omarchy-env (só o 0810:0001, mapeamento
    - Trocar em tempo de execução: `pad360 mode xinput|dinput|off` (recria/destrói o pad virtual).
 4. **Esconder o pad cru** em tempo de execução: `EVIOCGRAB` + `chmod 0600`/limpar ACL do `event*`/`js*` daquele pad (sem regra udev por modelo; o nó volta ao normal ao reconectar).
 5. **Rumble** nos dois modos: repasse de `FF_RUMBLE` (e periodic) com mapa de ids; pads de 1 motor recebem o maior dos dois.
-6. **Rumble** (`rumble = "adaptive" | "direct"`, padrão `adaptive`; `levels = [[0,100],[35,0],[60,0],[85,0],[100,100]]` = perfil `[forte%, fraco%]` dos níveis 1..5; o formato antigo, 5 números, vale como só o forte):
-   - **direct**: repassa a magnitude como veio (só `merge_motors`/conversão de ConstantForce).
-   - **adaptive** (`src/rumble.rs`): jogos como o NFSU mandam milhares de uploads numa faixa estreita (30–49%), e o motor parece sempre igual. Cada pad mantém um histograma (64 faixas) de `max(strong, weak)` dos uploads FF_RUMBLE (zero é ignorado; as contagens caem pela metade a cada 2000 amostras e tudo zera após 120 s sem upload). Com menos de 50 amostras repassa como veio (com `merge_motors`); depois os percentis 20/40/60/80 definem os 5 níveis (cada um usado ~20% das vezes) e o perfil do nível define os dois motores (ignora `merge_motors`). Efeitos curtos (`replay.length` < 200 ms) sobem um nível; a classe de duração (curto <200, médio <600, longo <2000, contínuo) fica só no status.
-   - Em pads tipo PlayStation (adaptador hid-pl, `0810:0001`) o motor forte tem sempre a mesma potência: a magnitude só muda a cadência dos pulsos (PWM lento), e o fraco é bem fraco. Por isso o perfil padrão usa o fraco sozinho no nível 1 (vibração leve), o forte com pulsos cada vez mais rápidos nos níveis 2–4 e os dois no 5.
-   - **Dedupe e limite de updates** (os dois modos): update de um efeito igual ao último enviado ao pad não é reenviado, e updates do mesmo efeito vão ao pad no máximo 1 a cada 100 ms (o último valor fica pendente e sai quando o intervalo vence). Jogos que atualizam o efeito a cada frame (~700/s) reiniciariam o ciclo de pulsos do adaptador a toda hora. Play/stop e erase continuam imediatos.
-   - **Dedupe de play** (keepalive): o NFSU reinicia o efeito quase a cada frame e cada play reinicia o efeito no pad. Enquanto o efeito real ainda toca (infinito, ou faltam mais de 150 ms), o play não é reenviado e fica marcado; o play só é repetido quando o efeito ia acabar (faltam ≤ 100 ms), preservando o "o jogo reiniciou". Stop é sempre imediato; `length = 0` (infinito) nunca é repetido.
-   - `pad360 rumble` mostra por pad o modo, o perfil, amostras, uploads e plays recebidos x enviados ao pad, limiares atuais e a tabela nível × duração; `pad360 rumble reset` zera. `pad360 debug on` loga também nível e classe.
+6. **Menos tráfego ao pad** (jogos como o NFSU mandam ~700 uploads e ~500 plays por segundo, e cada um pode reiniciar o ciclo de pulsos do adaptador):
+   - **Dedupe e limite de updates**: update de um efeito igual ao último enviado ao pad não é reenviado, e updates do mesmo efeito vão ao pad no máximo 1 a cada 100 ms (o último valor fica pendente e sai quando o intervalo vence).
+   - **Dedupe de play** (keepalive): enquanto o efeito real ainda toca (infinito, ou faltam mais de 150 ms), o play não é reenviado e fica marcado; o play só é repetido quando o efeito ia acabar (faltam ≤ 100 ms), preservando o "o jogo reiniciou". Stop é sempre imediato; `length = 0` (infinito) nunca é repetido.
+   - `pad360 rumble` mostra por pad os contadores de uploads e plays recebidos x enviados ao pad; `pad360 rumble reset` zera. `pad360 debug on` loga cada efeito FF (antes/depois da conversão) e cada play.
 6. **Entrega**: serviço systemd de sistema + PKGBUILD (AUR).
 
 ## O que já se sabe (protótipo `pad-xbox`, Proton Experimental)
 
 - Como Xbox 360 (e também como pad genérico reconhecido pelo SDL), o DirectInput do Wine mostra 10 botões, L1/R1 = botões 4/5, L2/R2 no mesmo eixo Z, sem force feedback.
 - O pad cru `0810:0001` (sem daemon) funcionava no NFSU com L2 como botão.
+- Rumble adaptativo (níveis aprendidos a partir da faixa de magnitudes do jogo) foi testado e removido: em pads PlayStation (hid-pl) a magnitude do motor forte só muda a cadência dos pulsos, não a força, e o usuário não sentiu diferença.
 
 ## Stack
 
