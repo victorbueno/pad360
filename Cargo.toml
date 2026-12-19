@@ -11,3 +11,20 @@ evdev = "0.13"
 libc = "0.2.191"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+
+[package.metadata.deb]
+name = "pad360"
+section = "utils"
+depends = ""
+assets = [
+  ["target/release/pad360", "usr/bin/", "755"],
+  ["dist/pad360.service", "usr/lib/systemd/system/pad360.service", "644"],
+  ["LICENSE", "usr/share/doc/pad360/copyright", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/pad360", dest = "/usr/bin/pad360", mode = "755" },
+  { source = "dist/pad360.service", dest = "/usr/lib/systemd/system/pad360.service", mode = "644" },
+  { source = "LICENSE", dest = "/usr/share/licenses/pad360/LICENSE", mode = "644", doc = true },
+]

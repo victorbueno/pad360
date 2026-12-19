@@ -32,6 +32,19 @@ pad360 doctor                       # checks and tells you how to fix
 
 That is all: plug the pad and play. On Arch, `makepkg -si` with the included `PKGBUILD` does the same through pacman (AUR package planned).
 
+### Other distros: prebuilt packages
+
+Every [release](https://github.com/victorbueno/pad360/releases/latest) has static binaries (no dependencies) for **x86_64** and **aarch64**:
+
+| Distro | Install |
+|---|---|
+| Debian, Ubuntu, Mint, Pop!_OS | `sudo apt install ./pad360_*_amd64.deb` (`arm64` on ARM) |
+| Fedora, RHEL, openSUSE | `sudo dnf install ./pad360-*.x86_64.rpm` |
+| Arch, Omarchy, Manjaro | `makepkg -si` with the `PKGBUILD` (AUR planned) |
+| Anything else (NixOS, Alpine, Void...) | unpack `pad360-*-linux-*.tar.gz`, then `sudo make install` |
+
+Then `sudo systemctl enable --now pad360`. Checksums are in `SHA256SUMS`.
+
 Requirements: Linux with the `uinput` module (every mainstream kernel), systemd, Rust (`cargo`) to build.
 
 ## How it works (conventions, no setup)
