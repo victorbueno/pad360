@@ -1,6 +1,6 @@
 # Maintainer: Victor Hugo Bueno
 pkgname=pad360
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Daemon that turns generic DirectInput gamepads (PS1/PS2 adapters, DragonRise) into a virtual Xbox 360 pad, with rumble'
 arch=(x86_64 aarch64)
