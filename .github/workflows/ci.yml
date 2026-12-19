@@ -4,6 +4,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: write # only to publish the coverage badge on the "badges" branch
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -16,8 +19,21 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked -- -D warnings
       - run: cargo test --locked
-      - run: cargo llvm-cov --locked --lcov --output-path lcov.info
-      - uses: codecov/codecov-action@v5
-        with:
-          files: lcov.info
-          token: ${{ secrets.CODECOV_TOKEN }}
+      - run: cargo llvm-cov --locked --summary-only
+      - name: Publish coverage badge
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          PCT=$(cargo llvm-cov report --json --summary-only | jq '.data[0].totals.lines.percent | round')
+          COLOR=red
+          [ "$PCT" -ge 50 ] && COLOR=yellow
+          [ "$PCT" -ge 70 ] && COLOR=yellowgreen
+          [ "$PCT" -ge 85 ] && COLOR=brightgreen
+          echo "{\"schemaVersion\":1,\"label\":\"coverage\",\"message\":\"${PCT}%\",\"color\":\"$COLOR\"}" > /tmp/coverage.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan badges
+          git rm -rf . -q
+          cp /tmp/coverage.json coverage.json
+          git add coverage.json
+          git commit -q -m "coverage ${PCT}%"
+          git push -f origin badges

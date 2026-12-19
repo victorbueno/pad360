@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/banner.png" alt="pad360: qualquer controle genérico vira um Xbox 360 no Linux" width="100%"></p>
 <p align="center">
   <a href="https://github.com/victorbueno/pad360/actions/workflows/ci.yml"><img src="https://github.com/victorbueno/pad360/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://codecov.io/gh/victorbueno/pad360"><img src="https://codecov.io/gh/victorbueno/pad360/graph/badge.svg" alt="coverage"></a>
+  <a href="https://github.com/victorbueno/pad360/actions/workflows/ci.yml"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fvictorbueno%2Fpad360%2Fbadges%2Fcoverage.json" alt="coverage"></a>
   <a href="https://github.com/victorbueno/pad360/releases/latest"><img src="https://img.shields.io/github/v/release/victorbueno/pad360" alt="latest release"></a>
   <a href="https://github.com/victorbueno/pad360/commits/main"><img src="https://img.shields.io/github/last-commit/victorbueno/pad360" alt="last commit"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/victorbueno/pad360" alt="license MIT"></a>
