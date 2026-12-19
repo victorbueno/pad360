@@ -111,26 +111,50 @@ pub fn src_string(dest: Dest, hit: Hit) -> Option<String> {
 
 /// Controls in the order they are asked, with the text shown to the user.
 pub const PROMPTS: [(Dest, &str); 20] = [
-    (Dest::A, "A (bottom button)"),
-    (Dest::B, "B (right button)"),
-    (Dest::X, "X (left button)"),
-    (Dest::Y, "Y (top button)"),
-    (Dest::LeftShoulder, "LB (left shoulder, L1)"),
-    (Dest::RightShoulder, "RB (right shoulder, R1)"),
-    (Dest::LeftTrigger, "LT (left trigger, L2)"),
-    (Dest::RightTrigger, "RT (right trigger, R2)"),
-    (Dest::Back, "Back (Select)"),
-    (Dest::Start, "Start"),
-    (Dest::LeftStick, "left stick CLICK (L3)"),
-    (Dest::RightStick, "right stick CLICK (R3)"),
-    (Dest::DpUp, "D-pad UP"),
-    (Dest::DpDown, "D-pad DOWN"),
-    (Dest::DpLeft, "D-pad LEFT"),
-    (Dest::DpRight, "D-pad RIGHT"),
-    (Dest::LeftX, "left stick fully RIGHT"),
-    (Dest::LeftY, "left stick fully DOWN"),
-    (Dest::RightX, "right stick fully RIGHT"),
-    (Dest::RightY, "right stick fully DOWN"),
+    (
+        Dest::Back,
+        "the SELECT / BACK button (small, left of center)",
+    ),
+    (Dest::Start, "the START button (small, right of center)"),
+    (
+        Dest::A,
+        "the BOTTOM face button (Xbox A, PlayStation Cross)",
+    ),
+    (
+        Dest::B,
+        "the RIGHT face button (Xbox B, PlayStation Circle)",
+    ),
+    (Dest::X, "the LEFT face button (Xbox X, PlayStation Square)"),
+    (
+        Dest::Y,
+        "the TOP face button (Xbox Y, PlayStation Triangle)",
+    ),
+    (Dest::LeftShoulder, "the upper LEFT shoulder button (L1)"),
+    (Dest::RightShoulder, "the upper RIGHT shoulder button (R1)"),
+    (Dest::LeftTrigger, "the lower LEFT trigger (L2)"),
+    (Dest::RightTrigger, "the lower RIGHT trigger (R2)"),
+    (
+        Dest::LeftStick,
+        "the LEFT stick, pressed down like a button (L3)",
+    ),
+    (
+        Dest::RightStick,
+        "the RIGHT stick, pressed down like a button (R3)",
+    ),
+    (Dest::DpUp, "the D-pad UP"),
+    (Dest::DpDown, "the D-pad DOWN"),
+    (Dest::DpLeft, "the D-pad LEFT"),
+    (Dest::DpRight, "the D-pad RIGHT"),
+    (
+        Dest::LeftX,
+        "the LEFT stick: push it all the way to the RIGHT",
+    ),
+    (Dest::LeftY, "the LEFT stick: push it all the way DOWN"),
+    (
+        Dest::RightX,
+        "the RIGHT stick: push it all the way to the RIGHT",
+    ),
+    (Dest::RightY, "the RIGHT stick: push it all the way DOWN"),
 ];
 
 pub enum Input {
@@ -149,6 +173,15 @@ pub enum Outcome {
     Aborted,
 }
 
+/// Axis number of a learned source such as `a0`, `+a3`, `a2~`.
+fn axis_idx(s: &str) -> Option<u32> {
+    s.trim_start_matches(['+', '-'])
+        .strip_prefix('a')?
+        .trim_end_matches('~')
+        .parse()
+        .ok()
+}
+
 /// Asks for each control in turn and collects what the user presses.
 pub fn run(
     src: &mut dyn Source,
@@ -156,14 +189,12 @@ pub fn run(
     out: &mut dyn std::io::Write,
     stop: &dyn Fn() -> bool,
 ) -> Outcome {
-    let mut binds: Vec<(Dest, String)> = vec![];
-    for (n, &(dest, text)) in PROMPTS.iter().enumerate() {
-        let _ = writeln!(
-            out,
-            "[{}/{}] Press {text}   (Enter = skip, q = quit)",
-            n + 1,
-            PROMPTS.len()
-        );
+    // one slot per control, so "b" can go back and redo the previous one
+    let mut got: Vec<Option<String>> = vec![None; PROMPTS.len()];
+    let mut n = 0;
+    while n < PROMPTS.len() {
+        let (dest, text) = PROMPTS[n];
+        let _ = writeln!(out, "[{}/{}] Press {text}", n + 1, PROMPTS.len());
         loop {
             if stop() {
                 return Outcome::Aborted;
@@ -171,24 +202,46 @@ pub fn run(
             match src.next(200) {
                 Input::Idle => {}
                 Input::Line(l) if l.trim() == "q" => return Outcome::Aborted,
+                Input::Line(l) if l.trim() == "b" => {
+                    if n == 0 {
+                        let _ = writeln!(out, "  already at the first control");
+                        continue;
+                    }
+                    n -= 1;
+                    got[n] = None;
+                    let _ = writeln!(out, "  back to the previous control");
+                    break;
+                }
                 Input::Line(_) => {
                     let _ = writeln!(out, "  skipped");
+                    n += 1;
                     break;
                 }
                 Input::Event(ty, code, value) => {
                     let Some(hit) = det.feed(ty, code, value) else {
                         continue;
                     };
+                    // a stick still held from the previous step keeps moving its old axis: wait for a new one
+                    if let (true, Hit::Axis { idx, .. }) = (dest.is_stick(), hit)
+                        && got.iter().flatten().any(|o| axis_idx(o) == Some(idx))
+                    {
+                        continue;
+                    }
                     let Some(s) = src_string(dest, hit) else {
                         let _ = writeln!(out, "  that input does not fit here, try again");
                         continue;
                     };
-                    if let Some((other, _)) = binds.iter().find(|(_, o)| *o == s) {
-                        let _ = writeln!(out, "  already used for {}, try another", other.name());
+                    if let Some(i) = got.iter().position(|o| o.as_deref() == Some(&s)) {
+                        let _ = writeln!(
+                            out,
+                            "  already used for {}, try another",
+                            PROMPTS[i].0.name()
+                        );
                         continue;
                     }
                     let _ = writeln!(out, "  ok: {s}");
-                    binds.push((dest, s));
+                    got[n] = Some(s);
+                    n += 1;
                     // let go of it: keep feeding the detector until the pad is quiet, so hat state stays right
                     while let Input::Event(t, c, v) = src.next(300) {
                         det.feed(t, c, v);
@@ -198,6 +251,11 @@ pub fn run(
             }
         }
     }
+    let binds = PROMPTS
+        .iter()
+        .zip(got)
+        .filter_map(|(&(d, _), s)| s.map(|s| (d, s)))
+        .collect();
     Outcome::Done(binds)
 }
 
@@ -208,7 +266,7 @@ pub fn build_line(guid_hex: &str, name: &str, binds: &[(Dest, String)]) -> Strin
         .collect();
     format!(
         "{guid_hex},{},{},platform:Linux,",
-        name.replace(',', " "),
+        name.replace(',', " ").trim(),
         fields.join(",")
     )
 }
@@ -337,6 +395,8 @@ mod tests {
         // A: button 1. B: repeats button 1 (rejected), then button 2. X: Enter (skipped). Y: quit.
         let mut s = Script(
             [
+                Line(String::new()), // Back: skip
+                Line(String::new()), // Start: skip
                 Event(EV_KEY, 0x121, 1),
                 Event(EV_KEY, 0x121, 0),
                 Idle,                    // A (the release is consumed while settling)
@@ -353,16 +413,16 @@ mod tests {
         assert!(matches!(r, Outcome::Aborted), "{text}");
         assert!(text.contains("already used for a"), "{text}");
         assert!(text.contains("skipped"), "{text}");
-        assert!(text.contains("[4/20] Press Y"), "{text}");
+        assert!(text.contains("[6/20] Press the TOP"), "{text}");
 
         // run to the end: every control answered with the same script shape
-        let mut ev = vec![];
+        let mut ev = vec![Line(String::new()), Line(String::new())];
         for i in 0..2u16 {
             ev.push(Event(EV_KEY, 0x121 + i, 1));
             ev.push(Event(EV_KEY, 0x121 + i, 0));
             ev.push(Idle);
         }
-        ev.extend((0..PROMPTS.len() - 2).map(|_| Line(String::new())));
+        ev.extend((0..PROMPTS.len() - 4).map(|_| Line(String::new())));
         let r = run(&mut Script(ev.into()), &mut det(), &mut vec![], &|| false);
         let Outcome::Done(b) = r else {
             panic!("expected Done")
@@ -380,6 +440,64 @@ mod tests {
             &|| true,
         );
         assert!(matches!(r, Outcome::Aborted));
+    }
+
+    #[test]
+    fn back_redoes_the_previous_control() {
+        use Input::*;
+        let ev = vec![
+            Line(String::new()),     // Back: skip
+            Line(String::new()),     // Start: skip
+            Event(EV_KEY, 0x121, 1), // A = b1
+            Event(EV_KEY, 0x121, 0),
+            Idle,
+            Line("b".into()),        // go back to A
+            Event(EV_KEY, 0x122, 1), // A = b2 instead
+            Event(EV_KEY, 0x122, 0),
+            Idle,
+        ];
+        let mut ev: std::collections::VecDeque<_> = ev.into();
+        ev.extend((0..PROMPTS.len() - 1).map(|_| Line(String::new())));
+        let mut out = vec![];
+        let r = run(&mut Script(ev), &mut det(), &mut out, &|| false);
+        let Outcome::Done(b) = r else {
+            panic!("expected Done")
+        };
+        assert_eq!(b, [(Dest::A, "b2".to_string())]);
+    }
+
+    #[test]
+    fn stick_ignores_an_axis_already_used() {
+        use Input::*;
+        let mut ev: std::collections::VecDeque<_> = vec![
+            Event(EV_ABS, 0, 255), // left X right
+            Event(EV_ABS, 0, 128),
+            Idle,
+            Event(EV_ABS, 0, 255), // still held while pushing down: ignored
+            Event(EV_ABS, 1, 255), // left Y down
+            Event(EV_ABS, 1, 128),
+            Idle,
+        ]
+        .into();
+        ev.extend((0..2).map(|_| Line(String::new())));
+        let mut det = det();
+        // skip the 16 controls before the left stick
+        let mut script: std::collections::VecDeque<_> =
+            (0..16).map(|_| Line(String::new())).collect();
+        script.append(&mut ev);
+        let mut out = vec![];
+        let r = run(&mut Script(script), &mut det, &mut out, &|| false);
+        let Outcome::Done(b) = r else {
+            panic!("expected Done")
+        };
+        assert_eq!(
+            b,
+            [
+                (Dest::LeftX, "a0".to_string()),
+                (Dest::LeftY, "a1".to_string())
+            ]
+        );
+        assert!(!String::from_utf8(out).unwrap().contains("already used"));
     }
 
     #[test]
