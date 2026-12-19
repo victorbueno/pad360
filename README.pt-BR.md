@@ -21,31 +21,72 @@
 - **Sem vibração** em controles de PS1/PS2 por adaptador USB.
 - **Cada jogo pede o próprio mapeamento.** O pad360 mapeia o controle uma vez, no nível do sistema.
 
-## Instalação (Arch / Omarchy / qualquer distro com systemd)
+## Instalação
+
+Escolha a sua distro. Troque `0.1.0` pela [última versão](https://github.com/victorbueno/pad360/releases/latest). Todos os pacotes são estáticos, para x86_64 ou aarch64 (ARM), e não têm dependências.
+
+### Arch Linux, Omarchy, Manjaro, EndeavourOS
 
 ```bash
 git clone https://github.com/victorbueno/pad360 && cd pad360
-sudo make install                 # compila e instala
+makepkg -si
 sudo systemctl enable --now pad360
-pad360 doctor                       # confere e diz como corrigir
 ```
 
-É só isso: plugue o controle e jogue. No Arch, `makepkg -si` com o `PKGBUILD` incluído faz o mesmo pelo pacman (pacote no AUR planejado).
+### Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS
 
-### Outras distros: pacotes prontos
+```bash
+V=0.1.0; A=$(dpkg --print-architecture)   # amd64 ou arm64
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360_${V}_$A.deb
+sudo apt install ./pad360_${V}_$A.deb
+sudo systemctl enable --now pad360
+```
 
-Cada [release](https://github.com/victorbueno/pad360/releases/latest) traz binários estáticos (sem dependências) para **x86_64** e **aarch64**:
+### Fedora, RHEL, Rocky, AlmaLinux
 
-| Distro | Instalação |
-|---|---|
-| Debian, Ubuntu, Mint, Pop!_OS | `sudo apt install ./pad360_*_amd64.deb` (`arm64` em ARM) |
-| Fedora, RHEL, openSUSE | `sudo dnf install ./pad360-*.x86_64.rpm` |
-| Arch, Omarchy, Manjaro | `makepkg -si` com o `PKGBUILD` (AUR planejado) |
-| Qualquer outra (NixOS, Alpine, Void...) | extraia o `pad360-*-linux-*.tar.gz` e rode `sudo make install` |
+```bash
+V=0.1.0; A=$(uname -m)                    # x86_64 ou aarch64
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-1.$A.rpm
+sudo dnf install ./pad360-$V-1.$A.rpm
+sudo systemctl enable --now pad360
+```
 
-Depois `sudo systemctl enable --now pad360`. Os checksums estão em `SHA256SUMS`.
+### openSUSE
 
-Requisitos: Linux com o módulo `uinput` (todo kernel comum), systemd e Rust (`cargo`) para compilar.
+```bash
+V=0.1.0; A=$(uname -m)
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-1.$A.rpm
+sudo zypper --no-gpg-checks install ./pad360-$V-1.$A.rpm
+sudo systemctl enable --now pad360
+```
+
+### Qualquer outra distro (NixOS, Gentoo, Void, Alpine...)
+
+```bash
+V=0.1.0; A=$(uname -m)
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-linux-$A.tar.gz
+tar xzf pad360-$V-linux-$A.tar.gz && cd pad360-$V-linux-$A
+sudo make install
+sudo systemctl enable --now pad360
+```
+
+Sem systemd (Alpine, Void, Artix): rode `sudo pad360 daemon` pelo seu init (OpenRC, runit, s6). O módulo `uinput` precisa estar carregado: `sudo modprobe uinput`.
+
+### Compilar do código-fonte (qualquer distro)
+
+```bash
+git clone https://github.com/victorbueno/pad360 && cd pad360
+sudo make install                 # precisa de Rust (cargo)
+sudo systemctl enable --now pad360
+```
+
+### Conferir que funciona
+
+```bash
+pad360 doctor    # confere uinput, o daemon e os pads; diz como corrigir cada falha
+```
+
+Plugue o controle e jogue. Os checksums de cada arquivo da release estão em `SHA256SUMS`. Requisitos: Linux com o módulo `uinput` (todo kernel comum).
 
 ## Como funciona (convenções, sem configurar)
 
@@ -93,21 +134,27 @@ Suas próprias linhas de mapeamento SDL ficam em `/etc/pad360/mappings.txt` (mes
 ## Perguntas frequentes
 
 **O pad360 funciona com controles de PS1/PS2 em adaptador USB?**
+
 Sim, esse é o alvo principal (por exemplo `0810:0001`, "Twin USB Gamepad", "Dual PSX Adaptor"), inclusive a vibração.
 
 **Funciona com Steam e Proton?**
+
 Sim. O Steam vê um Xbox 360 de verdade. Se você também ativou o Steam Input para controles genéricos, desative-o para o controle cru e evite duplicar.
 
 **É seguro? Por que roda como root?**
+
 Criar dispositivos virtuais (`/dev/uinput`) e esconder o controle cru exige root. O socket de controle `/run/pad360.sock` é `root:input` com permissão `0660`.
 
 **Funciona em Wayland / Hyprland / X11?**
+
 Sim. Ele atua abaixo do servidor gráfico, em evdev e uinput.
 
 **Funciona com controles Bluetooth?**
+
 Qualquer controle que apareça como joystick evdev sem driver dedicado funciona. Os que têm driver (DualShock, DualSense, Xbox, Switch Pro) já funcionam nativamente e são ignorados.
 
 **Qual a diferença para xboxdrv, antimicrox ou Steam Input?**
+
 O xboxdrv não é mais mantido e exige configuração manual por controle. O antimicrox e o Steam Input remapeiam dentro de um único aplicativo. O pad360 atua no sistema todo, é automático (usa o banco SDL) e repassa a vibração.
 
 ## Solução de problemas

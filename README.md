@@ -21,31 +21,72 @@
 - **No vibration** on PS1/PS2 pads through USB adapters.
 - **Every game wants its own mapping.** pad360 maps the pad once, at the system level.
 
-## Install (Arch / Omarchy / any systemd distro)
+## Install
+
+Pick your distro. Replace `0.1.0` with the [latest version](https://github.com/victorbueno/pad360/releases/latest). All packages are static, x86_64 or aarch64 (ARM), and need no dependencies.
+
+### Arch Linux, Omarchy, Manjaro, EndeavourOS
 
 ```bash
 git clone https://github.com/victorbueno/pad360 && cd pad360
-sudo make install                 # build + install
+makepkg -si
 sudo systemctl enable --now pad360
-pad360 doctor                       # checks and tells you how to fix
 ```
 
-That is all: plug the pad and play. On Arch, `makepkg -si` with the included `PKGBUILD` does the same through pacman (AUR package planned).
+### Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS
 
-### Other distros: prebuilt packages
+```bash
+V=0.1.0; A=$(dpkg --print-architecture)   # amd64 or arm64
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360_${V}_$A.deb
+sudo apt install ./pad360_${V}_$A.deb
+sudo systemctl enable --now pad360
+```
 
-Every [release](https://github.com/victorbueno/pad360/releases/latest) has static binaries (no dependencies) for **x86_64** and **aarch64**:
+### Fedora, RHEL, Rocky, AlmaLinux
 
-| Distro | Install |
-|---|---|
-| Debian, Ubuntu, Mint, Pop!_OS | `sudo apt install ./pad360_*_amd64.deb` (`arm64` on ARM) |
-| Fedora, RHEL, openSUSE | `sudo dnf install ./pad360-*.x86_64.rpm` |
-| Arch, Omarchy, Manjaro | `makepkg -si` with the `PKGBUILD` (AUR planned) |
-| Anything else (NixOS, Alpine, Void...) | unpack `pad360-*-linux-*.tar.gz`, then `sudo make install` |
+```bash
+V=0.1.0; A=$(uname -m)                    # x86_64 or aarch64
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-1.$A.rpm
+sudo dnf install ./pad360-$V-1.$A.rpm
+sudo systemctl enable --now pad360
+```
 
-Then `sudo systemctl enable --now pad360`. Checksums are in `SHA256SUMS`.
+### openSUSE
 
-Requirements: Linux with the `uinput` module (every mainstream kernel), systemd, Rust (`cargo`) to build.
+```bash
+V=0.1.0; A=$(uname -m)
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-1.$A.rpm
+sudo zypper --no-gpg-checks install ./pad360-$V-1.$A.rpm
+sudo systemctl enable --now pad360
+```
+
+### Any other distro (NixOS, Gentoo, Void, Alpine...)
+
+```bash
+V=0.1.0; A=$(uname -m)
+curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-linux-$A.tar.gz
+tar xzf pad360-$V-linux-$A.tar.gz && cd pad360-$V-linux-$A
+sudo make install
+sudo systemctl enable --now pad360
+```
+
+Without systemd (Alpine, Void, Artix): run `sudo pad360 daemon` from your init system (OpenRC, runit, s6). The `uinput` module must be loaded: `sudo modprobe uinput`.
+
+### Build from source (any distro)
+
+```bash
+git clone https://github.com/victorbueno/pad360 && cd pad360
+sudo make install                 # needs Rust (cargo)
+sudo systemctl enable --now pad360
+```
+
+### Check it works
+
+```bash
+pad360 doctor    # checks uinput, the daemon and the pads; tells you how to fix each failure
+```
+
+Plug the pad and play. Checksums of every release file are in `SHA256SUMS`. Requirements: Linux with the `uinput` module (every mainstream kernel).
 
 ## How it works (conventions, no setup)
 
@@ -93,21 +134,27 @@ Your own SDL mapping lines go in `/etc/pad360/mappings.txt` (same format as `gam
 ## FAQ
 
 **Does pad360 work with PS1/PS2 controllers on a USB adapter?**
+
 Yes, that is the main target (for example `0810:0001`, "Twin USB Gamepad", "Dual PSX Adaptor"), including vibration.
 
 **Does it work with Steam and Proton?**
+
 Yes. Steam sees a real Xbox 360 pad. If you also enabled Steam Input for generic controllers, disable it for the raw pad to avoid a duplicate.
 
 **Is it safe? Why does it run as root?**
+
 Creating virtual devices (`/dev/uinput`) and hiding the raw pad needs root. The control socket `/run/pad360.sock` is `root:input` `0660`.
 
 **Does it work on Wayland / Hyprland / X11?**
+
 Yes. It works below the display server, on evdev and uinput.
 
 **Does it work with Bluetooth pads?**
+
 Any pad that shows up as an evdev joystick without a dedicated driver does. Pads with a driver (DualShock, DualSense, Xbox, Switch Pro) already work natively and are skipped.
 
 **How is it different from xboxdrv, antimicrox or Steam Input?**
+
 xboxdrv is unmaintained and needs manual config per pad. antimicrox and Steam Input remap inside one app. pad360 is system-wide, automatic (uses the SDL database) and forwards rumble.
 
 ## Troubleshooting
