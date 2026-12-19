@@ -24,9 +24,16 @@ pub fn crc16(data: &[u8]) -> u16 {
 }
 
 pub fn guid(bus: u16, vendor: u16, product: u16, version: u16, name: &str) -> Guid {
-    let crc = if name.is_empty() { 0 } else { crc16(name.as_bytes()) };
+    let crc = if name.is_empty() {
+        0
+    } else {
+        crc16(name.as_bytes())
+    };
     let mut g = [0u8; 16];
-    for (i, v) in [bus, crc, vendor, 0, product, 0, version].iter().enumerate() {
+    for (i, v) in [bus, crc, vendor, 0, product, 0, version]
+        .iter()
+        .enumerate()
+    {
         g[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
     }
     g // bytes 14/15: driver_signature/driver_data = 0 no evdev
@@ -49,8 +56,27 @@ fn parse_guid(s: &str) -> Option<Guid> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dest {
-    A, B, X, Y, Back, Guide, Start, LeftStick, RightStick, LeftShoulder, RightShoulder,
-    DpUp, DpDown, DpLeft, DpRight, LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger,
+    A,
+    B,
+    X,
+    Y,
+    Back,
+    Guide,
+    Start,
+    LeftStick,
+    RightStick,
+    LeftShoulder,
+    RightShoulder,
+    DpUp,
+    DpDown,
+    DpLeft,
+    DpRight,
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+    LeftTrigger,
+    RightTrigger,
 }
 pub const NDEST: usize = 21;
 
@@ -58,17 +84,35 @@ impl Dest {
     fn from_name(s: &str) -> Option<Dest> {
         use Dest::*;
         Some(match s {
-            "a" => A, "b" => B, "x" => X, "y" => Y, "back" => Back, "guide" => Guide,
-            "start" => Start, "leftstick" => LeftStick, "rightstick" => RightStick,
-            "leftshoulder" => LeftShoulder, "rightshoulder" => RightShoulder,
-            "dpup" => DpUp, "dpdown" => DpDown, "dpleft" => DpLeft, "dpright" => DpRight,
-            "leftx" => LeftX, "lefty" => LeftY, "rightx" => RightX, "righty" => RightY,
-            "lefttrigger" => LeftTrigger, "righttrigger" => RightTrigger,
+            "a" => A,
+            "b" => B,
+            "x" => X,
+            "y" => Y,
+            "back" => Back,
+            "guide" => Guide,
+            "start" => Start,
+            "leftstick" => LeftStick,
+            "rightstick" => RightStick,
+            "leftshoulder" => LeftShoulder,
+            "rightshoulder" => RightShoulder,
+            "dpup" => DpUp,
+            "dpdown" => DpDown,
+            "dpleft" => DpLeft,
+            "dpright" => DpRight,
+            "leftx" => LeftX,
+            "lefty" => LeftY,
+            "rightx" => RightX,
+            "righty" => RightY,
+            "lefttrigger" => LeftTrigger,
+            "righttrigger" => RightTrigger,
             _ => return None,
         })
     }
     pub fn is_stick(self) -> bool {
-        matches!(self, Dest::LeftX | Dest::LeftY | Dest::RightX | Dest::RightY)
+        matches!(
+            self,
+            Dest::LeftX | Dest::LeftY | Dest::RightX | Dest::RightY
+        )
     }
     pub fn is_trigger(self) -> bool {
         matches!(self, Dest::LeftTrigger | Dest::RightTrigger)
@@ -133,10 +177,17 @@ fn parse_src(s: &str) -> Option<Src> {
     let rest = s.get(1..)?;
     match s.as_bytes()[0] {
         b'b' => Some(Src::Button(rest.parse().ok()?)),
-        b'a' => Some(Src::Axis { idx: rest.parse().ok()?, half, inv }),
+        b'a' => Some(Src::Axis {
+            idx: rest.parse().ok()?,
+            half,
+            inv,
+        }),
         b'h' => {
             let (h, m) = rest.split_once('.')?;
-            Some(Src::Hat { idx: h.parse().ok()?, mask: m.parse().ok()? })
+            Some(Src::Hat {
+                idx: h.parse().ok()?,
+                mask: m.parse().ok()?,
+            })
         }
         _ => None,
     }
@@ -146,12 +197,23 @@ fn parse_src(s: &str) -> Option<Src> {
 pub fn parse_fields(name: &str, fields: &str) -> Mapping {
     let mut binds = Vec::new();
     for f in fields.split(',') {
-        let Some((k, v)) = f.split_once(':') else { continue };
+        let Some((k, v)) = f.split_once(':') else {
+            continue;
+        };
         if k == "dpad" {
             // atalho nosso: "dpad:hN" = os 4 sentidos do hat N
             if let Some(idx) = v.strip_prefix('h').and_then(|n| n.parse().ok()) {
-                for (d, mask) in [(Dest::DpUp, 1), (Dest::DpRight, 2), (Dest::DpDown, 4), (Dest::DpLeft, 8)] {
-                    binds.push(Bind { dest: d, sign: 0, src: Src::Hat { idx, mask } });
+                for (d, mask) in [
+                    (Dest::DpUp, 1),
+                    (Dest::DpRight, 2),
+                    (Dest::DpDown, 4),
+                    (Dest::DpLeft, 8),
+                ] {
+                    binds.push(Bind {
+                        dest: d,
+                        sign: 0,
+                        src: Src::Hat { idx, mask },
+                    });
                 }
             }
             continue;
@@ -166,7 +228,10 @@ pub fn parse_fields(name: &str, fields: &str) -> Mapping {
             binds.push(Bind { dest, sign, src });
         }
     }
-    Mapping { name: name.to_string(), binds }
+    Mapping {
+        name: name.to_string(),
+        binds,
+    }
 }
 
 /// Linha do db; só `platform:Linux` e driver_signature 0.
@@ -196,7 +261,9 @@ pub struct Mappings {
 
 impl Mappings {
     pub fn embedded() -> Mappings {
-        Mappings { sources: vec![parse_db(OVERRIDES), parse_db(DB)] }
+        Mappings {
+            sources: vec![parse_db(OVERRIDES), parse_db(DB)],
+        }
     }
 
     /// /etc/pad360/mappings.txt > overrides embutido > db embutido.
@@ -219,7 +286,14 @@ impl Mappings {
             for k in [g, &nocrc, &nover] {
                 if let Some(m) = src.get(k) {
                     // a última fonte é o db; as anteriores, overrides
-                    return (m.clone(), if i + 1 == nsrc { Origin::Db } else { Origin::Override });
+                    return (
+                        m.clone(),
+                        if i + 1 == nsrc {
+                            Origin::Db
+                        } else {
+                            Origin::Override
+                        },
+                    );
                 }
             }
         }
@@ -238,7 +312,10 @@ mod tests {
         assert_eq!(guid_hex(&g), "03000000100800000100000010010000");
         let g = guid(3, 0x0810, 1, 0x0110, " USB Gamepad          ");
         assert_ne!(&g[2..4], &[0, 0]);
-        assert_eq!(&g[4..], &parse_guid("03000000100800000100000010010000").unwrap()[4..]);
+        assert_eq!(
+            &g[4..],
+            &parse_guid("03000000100800000100000010010000").unwrap()[4..]
+        );
     }
 
     #[test]
@@ -249,10 +326,38 @@ mod tests {
         );
         let has = |d, s| m.binds.iter().any(|b| b.dest == d && b.src == s);
         assert!(has(Dest::A, Src::Button(2)));
-        assert!(has(Dest::DpUp, Src::Axis { idx: 1, half: Half::Neg, inv: false }));
-        assert!(has(Dest::DpDown, Src::Axis { idx: 1, half: Half::Pos, inv: false }));
-        assert!(has(Dest::LeftTrigger, Src::Axis { idx: 3, half: Half::Full, inv: true }));
-        assert!(has(Dest::RightTrigger, Src::Axis { idx: 4, half: Half::Pos, inv: true }));
+        assert!(has(
+            Dest::DpUp,
+            Src::Axis {
+                idx: 1,
+                half: Half::Neg,
+                inv: false
+            }
+        ));
+        assert!(has(
+            Dest::DpDown,
+            Src::Axis {
+                idx: 1,
+                half: Half::Pos,
+                inv: false
+            }
+        ));
+        assert!(has(
+            Dest::LeftTrigger,
+            Src::Axis {
+                idx: 3,
+                half: Half::Full,
+                inv: true
+            }
+        ));
+        assert!(has(
+            Dest::RightTrigger,
+            Src::Axis {
+                idx: 4,
+                half: Half::Pos,
+                inv: true
+            }
+        ));
         assert!(has(Dest::DpLeft, Src::Hat { idx: 0, mask: 8 }));
         assert!(m.binds.iter().any(|b| b.dest == Dest::LeftX && b.sign == 1));
         assert!(has(Dest::DpRight, Src::Hat { idx: 1, mask: 2 }));
@@ -273,9 +378,12 @@ mod tests {
 
     #[test]
     fn match_stages_and_priority() {
-        let mut m = Mappings { sources: vec![parse_db(
-            "03000000aaaa00001111000000000000,Over,a:b1,platform:Linux,\n",
-        ), parse_db("03000000222200003333000000000000,Db,a:b0,platform:Linux,\n")] };
+        let mut m = Mappings {
+            sources: vec![
+                parse_db("03000000aaaa00001111000000000000,Over,a:b1,platform:Linux,\n"),
+                parse_db("03000000222200003333000000000000,Db,a:b0,platform:Linux,\n"),
+            ],
+        };
         // sem crc e sem version
         let g = guid(3, 0x2222, 0x3333, 0x0110, "nome");
         assert_eq!(m.resolve(&g).1, Origin::Db);

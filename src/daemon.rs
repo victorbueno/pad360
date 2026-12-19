@@ -1,13 +1,13 @@
 use crate::config::{self, Config, Mode};
+use crate::mapping::{Guid, Mapping, Mappings, Origin, guid, guid_hex};
 use crate::rumble::{PlayGate, Stats, Throttle};
-use crate::mapping::{Guid, Mappings, Mapping, Origin, guid, guid_hex};
 use crate::translate::{self, Caps, Ev, Logical, Translator, render};
+use evdev::raw_stream::RawDevice;
 use evdev::uinput::VirtualDevice;
 use evdev::{
     AbsInfo, AbsoluteAxisCode, AttributeSet, BusType, EventSummary, FFEffect, FFEffectCode,
     FFEffectData, FFEffectKind, InputEvent, InputId, KeyCode, UInputCode, UinputAbsSetup,
 };
-use evdev::raw_stream::RawDevice;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::CString;
 use std::io::{self, BufRead, Write};
@@ -37,7 +37,12 @@ impl PadInfo {
     pub fn line(&self) -> String {
         format!(
             "{}  {}  {:?}  guid={}  mapa={} ({})",
-            self.path.display(), self.id, self.name, self.guid, self.origin.as_str(), self.mapping
+            self.path.display(),
+            self.id,
+            self.name,
+            self.guid,
+            self.origin.as_str(),
+            self.mapping
         )
     }
 }
@@ -62,7 +67,10 @@ pub struct Shared {
 }
 
 fn raw_caps(dev: &RawDevice) -> Caps {
-    let keys = dev.supported_keys().map(|s| s.iter().map(|k| k.0).collect()).unwrap_or_default();
+    let keys = dev
+        .supported_keys()
+        .map(|s| s.iter().map(|k| k.0).collect())
+        .unwrap_or_default();
     let state = dev.get_abs_state().ok();
     let abs = dev
         .supported_absolute_axes()
@@ -70,7 +78,11 @@ fn raw_caps(dev: &RawDevice) -> Caps {
             s.iter()
                 .map(|a| {
                     let i = state.as_ref().map(|st| st[a.0 as usize]);
-                    (a.0, i.map_or(0, |i| i.minimum), i.map_or(255, |i| i.maximum))
+                    (
+                        a.0,
+                        i.map_or(0, |i| i.minimum),
+                        i.map_or(255, |i| i.maximum),
+                    )
                 })
                 .collect()
         })
@@ -79,14 +91,21 @@ fn raw_caps(dev: &RawDevice) -> Caps {
 }
 
 fn is_virtual(path: &Path) -> bool {
-    let Some(n) = path.file_name() else { return false };
+    let Some(n) = path.file_name() else {
+        return false;
+    };
     std::fs::canonicalize(Path::new("/sys/class/input").join(n))
         .map(|p| p.starts_with("/sys/devices/virtual"))
         .unwrap_or(false)
 }
 
 /// Pad cru que devemos assumir (e não um dos nossos virtuais).
-fn inspect(path: &Path, dev: &RawDevice, cfg: &Config, maps: &Mappings) -> Option<(Caps, PadInfo, Mapping)> {
+fn inspect(
+    path: &Path,
+    dev: &RawDevice,
+    cfg: &Config,
+    maps: &Mappings,
+) -> Option<(Caps, PadInfo, Mapping)> {
     let name = dev.name().unwrap_or("").to_string();
     if name == translate::identity(Mode::Xinput).0 || name == translate::identity(Mode::Dinput).0 {
         return None;
@@ -100,9 +119,22 @@ fn inspect(path: &Path, dev: &RawDevice, cfg: &Config, maps: &Mappings) -> Optio
     if is_virtual(path) && std::env::var_os("PAD360_ALLOW_VIRTUAL").is_none() {
         return None;
     }
-    let g: Guid = guid(id.bus_type().0, id.vendor(), id.product(), id.version(), &name);
+    let g: Guid = guid(
+        id.bus_type().0,
+        id.vendor(),
+        id.product(),
+        id.version(),
+        &name,
+    );
     let (mapping, origin) = maps.resolve(&g);
-    let info = PadInfo { path: path.to_path_buf(), name, id: idstr, guid: guid_hex(&g), mapping: mapping.name.clone(), origin };
+    let info = PadInfo {
+        path: path.to_path_buf(),
+        name,
+        id: idstr,
+        guid: guid_hex(&g),
+        mapping: mapping.name.clone(),
+        origin,
+    };
     Some((caps, info, mapping))
 }
 
@@ -123,7 +155,12 @@ pub fn local_list() -> Vec<PadInfo> {
     let (cfg, maps) = (Config::load(), Mappings::load());
     event_nodes()
         .into_iter()
-        .filter_map(|p| RawDevice::open(&p).ok().and_then(|d| inspect(&p, &d, &cfg, &maps)).map(|r| r.1))
+        .filter_map(|p| {
+            RawDevice::open(&p)
+                .ok()
+                .and_then(|d| inspect(&p, &d, &cfg, &maps))
+                .map(|r| r.1)
+        })
         .collect()
 }
 
@@ -154,7 +191,9 @@ fn hide(event: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name();
         let s = name.to_string_lossy();
-        if s.strip_prefix("js").is_some_and(|r| r.parse::<u32>().is_ok()) {
+        if s.strip_prefix("js")
+            .is_some_and(|r| r.parse::<u32>().is_ok())
+        {
             hide_one(&Path::new("/dev/input").join(&*name));
         }
     }
@@ -180,12 +219,22 @@ fn make_virtual(mode: Mode, ff: bool) -> io::Result<VirtualDevice> {
         .with_keys(&keys)?;
     for e in evs.iter().filter(|e| e.0 == translate::EV_ABS) {
         let (lo, hi, fuzz, flat) = translate::abs_setup(mode, e.1);
-        b = b.with_absolute_axis(&UinputAbsSetup::new(AbsoluteAxisCode(e.1), AbsInfo::new(0, lo, hi, fuzz, flat, 0)))?;
+        b = b.with_absolute_axis(&UinputAbsSetup::new(
+            AbsoluteAxisCode(e.1),
+            AbsInfo::new(0, lo, hi, fuzz, flat, 0),
+        ))?;
     }
     if ff {
         let mut s = AttributeSet::<FFEffectCode>::new();
-        for c in [FFEffectCode::FF_RUMBLE, FFEffectCode::FF_PERIODIC, FFEffectCode::FF_SQUARE,
-            FFEffectCode::FF_TRIANGLE, FFEffectCode::FF_SINE, FFEffectCode::FF_GAIN, FFEffectCode::FF_CONSTANT] {
+        for c in [
+            FFEffectCode::FF_RUMBLE,
+            FFEffectCode::FF_PERIODIC,
+            FFEffectCode::FF_SQUARE,
+            FFEffectCode::FF_TRIANGLE,
+            FFEffectCode::FF_SINE,
+            FFEffectCode::FF_GAIN,
+            FFEffectCode::FF_CONSTANT,
+        ] {
             s.insert(c);
         }
         b = b.with_ff(&s)?.with_ff_effects_max(16);
@@ -199,13 +248,20 @@ fn make_virtual(mode: Mode, ff: bool) -> io::Result<VirtualDevice> {
 fn constant_to_rumble(k: &mut FFEffectKind) {
     if let FFEffectKind::Constant { level, .. } = k {
         let m = (i32::from(*level).unsigned_abs() * 2).min(0xFFFF) as u16;
-        *k = FFEffectKind::Rumble { strong_magnitude: m, weak_magnitude: 0 };
+        *k = FFEffectKind::Rumble {
+            strong_magnitude: m,
+            weak_magnitude: 0,
+        };
     }
 }
 
 /// Tudo no motor forte: no DualShock o fraco só liga/desliga, e ligado ao máximo achata a vibração.
 fn merge_motors(k: &mut FFEffectKind) {
-    if let FFEffectKind::Rumble { strong_magnitude: s, weak_magnitude: w } = k {
+    if let FFEffectKind::Rumble {
+        strong_magnitude: s,
+        weak_magnitude: w,
+    } = k
+    {
         *s = (*s).max(*w);
         *w = 0;
     }
@@ -228,7 +284,11 @@ fn emit_diff(vd: &mut VirtualDevice, prev: &mut Option<Vec<Ev>>, cur: Vec<Ev>) -
         .map(|(_, e)| InputEvent::new(e.0, e.1, e.2))
         .collect();
     *prev = Some(cur);
-    if evs.is_empty() { Ok(()) } else { vd.emit(&evs) }
+    if evs.is_empty() {
+        Ok(())
+    } else {
+        vd.emit(&evs)
+    }
 }
 
 /// Efeito no pad real + último dado enviado (dedupe e limite de taxa dos updates).
@@ -252,14 +312,18 @@ fn flush_pending(rb: &Mutex<Stats>, fx: &mut HashMap<i16, Fx>) -> io::Result<()>
         if s.gate.tick(now, s.len) {
             rb.lock().unwrap().plays_sent += 1;
             if let Err(e) = s.eff.play(1) {
-                if errno(&e) == libc::ENODEV { return Err(e) }
+                if errno(&e) == libc::ENODEV {
+                    return Err(e);
+                }
                 log!("keepalive FF falhou: {e}");
             }
         }
         if let Some(d) = s.th.tick(now) {
             rb.lock().unwrap().sent += 1;
             if let Err(e) = s.eff.update(d) {
-                if errno(&e) == libc::ENODEV { return Err(e) }
+                if errno(&e) == libc::ENODEV {
+                    return Err(e);
+                }
                 log!("update FF falhou: {e}");
             }
         }
@@ -267,7 +331,13 @@ fn flush_pending(rb: &Mutex<Stats>, fx: &mut HashMap<i16, Fx>) -> io::Result<()>
     Ok(())
 }
 
-fn handle_ff(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, vd: &mut VirtualDevice, fx: &mut HashMap<i16, Fx>) -> io::Result<()> {
+fn handle_ff(
+    sh: &Shared,
+    rb: &Mutex<Stats>,
+    dev: &mut RawDevice,
+    vd: &mut VirtualDevice,
+    fx: &mut HashMap<i16, Fx>,
+) -> io::Result<()> {
     let evs: Vec<InputEvent> = match vd.fetch_events() {
         Ok(i) => i.collect(),
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
@@ -281,7 +351,10 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, vd: &mut Virtu
                 let mut data = up.effect();
                 let debug = sh.debug.load(Ordering::Relaxed);
                 let before = debug.then(|| format!("{:?} len={}ms", data.kind, data.replay.length));
-                if !dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_CONSTANT)) {
+                if !dev
+                    .supported_ff()
+                    .is_some_and(|s| s.contains(FFEffectCode::FF_CONSTANT))
+                {
                     constant_to_rumble(&mut data.kind); // replay e trigger seguem como vieram
                 }
                 let cfg = sh.cfg.lock().unwrap().clone();
@@ -307,7 +380,15 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, vd: &mut Virtu
                     }
                     None => dev.upload_ff_effect(data).map(|eff| {
                         rb.lock().unwrap().sent += u64::from(rumble);
-                        fx.insert(vid, Fx { eff, th: Throttle::new(data, now_ms()), gate: PlayGate::default(), len });
+                        fx.insert(
+                            vid,
+                            Fx {
+                                eff,
+                                th: Throttle::new(data, now_ms()),
+                                gate: PlayGate::default(),
+                                len,
+                            },
+                        );
                     }),
                 };
                 if let Err(e) = &r {
@@ -348,7 +429,9 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, vd: &mut Virtu
                     Ok(())
                 };
                 if let Err(e) = r {
-                    if errno(&e) == libc::ENODEV { return Err(e) }
+                    if errno(&e) == libc::ENODEV {
+                        return Err(e);
+                    }
                     log!("FF falhou: {e}");
                 }
             }
@@ -358,7 +441,15 @@ fn handle_ff(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, vd: &mut Virtu
     Ok(())
 }
 
-fn session(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, tr: &mut Translator, ff: bool, mode: Mode, epoch: u64) -> io::Result<End> {
+fn session(
+    sh: &Shared,
+    rb: &Mutex<Stats>,
+    dev: &mut RawDevice,
+    tr: &mut Translator,
+    ff: bool,
+    mode: Mode,
+    epoch: u64,
+) -> io::Result<End> {
     let mut vd = make_virtual(mode, ff)?;
     set_nonblock(vd.as_raw_fd());
     let mut fx: HashMap<i16, Fx> = HashMap::new();
@@ -369,12 +460,22 @@ fn session(sh: &Shared, rb: &Mutex<Stats>, dev: &mut RawDevice, tr: &mut Transla
             return Ok(End::Restart);
         }
         let mut fds = [
-            libc::pollfd { fd: dev.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: vd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd {
+                fd: dev.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: vd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
         ];
         if unsafe { libc::poll(fds.as_mut_ptr(), 2, 50) } < 0 {
             let e = io::Error::last_os_error();
-            if e.kind() == io::ErrorKind::Interrupted { continue }
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
             return Err(e);
         }
         if fds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
@@ -416,17 +517,29 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
         }
     }
     let rb = Arc::new(Mutex::new(Stats::default()));
-    sh.rumbles.lock().unwrap().insert(info.path.clone(), (info.id.clone(), rb.clone()));
-    let ff = dev.supported_ff().is_some_and(|s| s.contains(FFEffectCode::FF_RUMBLE));
+    sh.rumbles
+        .lock()
+        .unwrap()
+        .insert(info.path.clone(), (info.id.clone(), rb.clone()));
+    let ff = dev
+        .supported_ff()
+        .is_some_and(|s| s.contains(FFEffectCode::FF_RUMBLE));
     let mut off = false;
     loop {
-        let (mode, epoch) = (sh.cfg.lock().unwrap().mode, sh.epoch.load(Ordering::Relaxed));
+        let (mode, epoch) = (
+            sh.cfg.lock().unwrap().mode,
+            sh.epoch.load(Ordering::Relaxed),
+        );
         if mode == Mode::Off {
             off = true;
             break;
         }
         match session(&sh, &rb, &mut dev, &mut tr, ff, mode, epoch) {
-            Ok(End::Restart) => log!("{}: recriando virtual ({})", info.id, sh.cfg.lock().unwrap().mode.as_str()),
+            Ok(End::Restart) => log!(
+                "{}: recriando virtual ({})",
+                info.id,
+                sh.cfg.lock().unwrap().mode.as_str()
+            ),
             Ok(End::Gone) => {
                 log!("{}: desconectado", info.id);
                 break;
@@ -453,13 +566,19 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
 
 /// Syspaths a disparar no udev: o input device (pai do eventN), o eventN e os jsN irmãos.
 fn syspaths(event: &Path) -> Vec<PathBuf> {
-    let Some(n) = event.file_name() else { return vec![] };
+    let Some(n) = event.file_name() else {
+        return vec![];
+    };
     let class = Path::new("/sys/class/input");
     let dev = class.join(n).join("device");
     let mut v = vec![dev.clone(), class.join(n)];
     for e in std::fs::read_dir(&dev).into_iter().flatten().flatten() {
         let name = e.file_name();
-        if name.to_string_lossy().strip_prefix("js").is_some_and(|r| r.parse::<u32>().is_ok()) {
+        if name
+            .to_string_lossy()
+            .strip_prefix("js")
+            .is_some_and(|r| r.parse::<u32>().is_ok())
+        {
             v.push(class.join(name));
         }
     }
@@ -467,7 +586,11 @@ fn syspaths(event: &Path) -> Vec<PathBuf> {
 }
 
 fn udevadm(args: &[&str], paths: &[PathBuf]) {
-    match std::process::Command::new("udevadm").args(args).args(paths).status() {
+    match std::process::Command::new("udevadm")
+        .args(args)
+        .args(paths)
+        .status()
+    {
         Ok(s) if s.success() => {}
         r => log!("udevadm {} {paths:?}: {r:?}", args.join(" ")),
     }
@@ -476,7 +599,10 @@ fn udevadm(args: &[&str], paths: &[PathBuf]) {
 /// Reaplica as regras do udev (input 0660 + ACL uaccess) no eventN e no jsN do pad.
 /// Só devolve as permissões depois que a regra de esconder foi apagada.
 fn restore(event: &Path) {
-    udevadm(&["trigger", "--action=change", "--settle"], &syspaths(event));
+    udevadm(
+        &["trigger", "--action=change", "--settle"],
+        &syspaths(event),
+    );
 }
 
 /// Remove+add sintéticos: Steam/SDL/libinput fecham o fd do pad cru e o add reaplica as regras (agora 0600).
@@ -488,17 +614,28 @@ fn recycle(event: &Path) {
 
 /// Sobe de `start` até o diretório do dispositivo USB (tem `authorized` e `idVendor`; as interfaces só têm `authorized`).
 fn find_usb_dir(start: &Path) -> Option<PathBuf> {
-    start.ancestors().find(|d| d.join("authorized").is_file() && d.join("idVendor").exists()).map(Path::to_path_buf)
+    start
+        .ancestors()
+        .find(|d| d.join("authorized").is_file() && d.join("idVendor").exists())
+        .map(Path::to_path_buf)
 }
 
 /// Só reconecta dispositivo USB cujas interfaces são todas HID (classe 03): nunca hub, disco
 /// (o disco raiz pode ser USB) ou dispositivo composto com outra função.
 fn only_hid(dir: &Path) -> bool {
-    let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else { return false };
-    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return false;
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
     let classes: Vec<String> = rd
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{name}:")))
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{name}:"))
+        })
         .filter_map(|e| std::fs::read_to_string(e.path().join("bInterfaceClass")).ok())
         .map(|c| c.trim().to_string())
         .collect();
@@ -508,9 +645,18 @@ fn only_hid(dir: &Path) -> bool {
 /// Replug de verdade no kernel (authorized 0 -> 1): todo fd aberto no nó antigo recebe ENODEV e o pad
 /// reaparece com nó novo, já 0600 pela regra. `false` (sem USB, ex. Bluetooth): cai no remove/add sintético.
 fn replug(event: &Path) -> bool {
-    let usb = event.file_name().and_then(|n| std::fs::canonicalize(Path::new("/sys/class/input").join(n).join("device")).ok());
-    let Some(dir) = usb.as_deref().and_then(find_usb_dir).filter(|d| only_hid(d)) else {
-        log!("{}: replug indisponível; usando remove/add sintético", event.display());
+    let usb = event.file_name().and_then(|n| {
+        std::fs::canonicalize(Path::new("/sys/class/input").join(n).join("device")).ok()
+    });
+    let Some(dir) = usb
+        .as_deref()
+        .and_then(find_usb_dir)
+        .filter(|d| only_hid(d))
+    else {
+        log!(
+            "{}: replug indisponível; usando remove/add sintético",
+            event.display()
+        );
         recycle(event);
         return false;
     };
@@ -528,9 +674,12 @@ fn replug(event: &Path) -> bool {
 
 /// Texto da regra: uma linha por vendor:product assumido, depois do 70-uaccess e antes do 73-seat-late.
 fn rule_text(ids: &BTreeSet<String>) -> String {
-    let mut s = String::from("# gerado pelo pad360 (daemon em xinput/dinput); apagado em off e ao sair\n");
+    let mut s =
+        String::from("# gerado pelo pad360 (daemon em xinput/dinput); apagado em off e ao sair\n");
     for id in ids {
-        let Some((v, p)) = id.split_once(':') else { continue };
+        let Some((v, p)) = id.split_once(':') else {
+            continue;
+        };
         s += &format!(
             "SUBSYSTEM==\"input\", KERNEL==\"event*|js*\", ATTRS{{idVendor}}==\"{v}\", ATTRS{{idProduct}}==\"{p}\", GROUP=\"root\", MODE=\"0600\", TAG-=\"uaccess\"\n"
         );
@@ -550,7 +699,13 @@ fn set_rule(sh: &Shared, ids: BTreeSet<String>) {
         return;
     }
     if ids.is_empty() {
-        if let Err(e) = std::fs::remove_file(&path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+        if let Err(e) = std::fs::remove_file(&path).or_else(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }) {
             log!("regra udev {}: {e}", path.display());
         }
     } else {
@@ -574,7 +729,12 @@ fn rule_add(sh: &Shared, id: &str) {
 
 /// Ids de todos os pads conhecidos (assumidos ou só listados).
 fn known_ids(sh: &Shared) -> BTreeSet<String> {
-    sh.pads.lock().unwrap().values().map(|p| p.id.clone()).collect()
+    sh.pads
+        .lock()
+        .unwrap()
+        .values()
+        .map(|p| p.id.clone())
+        .collect()
 }
 
 static TERM: AtomicBool = AtomicBool::new(false);
@@ -620,10 +780,15 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
     }
     for path in event_nodes() {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if known.contains(&name) || replugged.contains(&path) || sh.pads.lock().unwrap().contains_key(&path) {
+        if known.contains(&name)
+            || replugged.contains(&path)
+            || sh.pads.lock().unwrap().contains_key(&path)
+        {
             continue;
         }
-        let Ok(mut dev) = RawDevice::open(&path) else { continue }; // sem permissão: tenta de novo na próxima varredura
+        let Ok(mut dev) = RawDevice::open(&path) else {
+            continue;
+        }; // sem permissão: tenta de novo na próxima varredura
         let Some((caps, info, mapping)) = inspect(&path, &dev, &cfg, &sh.maps) else {
             known.insert(name);
             continue;
@@ -646,7 +811,10 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
         }
         log!("pad: {}", info.line());
         if info.origin == Origin::Fallback {
-            log!("aviso: {} sem mapeamento no db; usando o layout padrão (PS2)", info.id);
+            log!(
+                "aviso: {} sem mapeamento no db; usando o layout padrão (PS2)",
+                info.id
+            );
         }
         sh.pads.lock().unwrap().insert(path, info.clone());
         let sh2 = sh.clone();
@@ -685,7 +853,14 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
                 if c.mode != m {
                     c.mode = m;
                     // regra udev antes de acordar as threads/scan (que fazem o trigger e o grab)
-                    set_rule(sh, if m == Mode::Off { BTreeSet::new() } else { known_ids(sh) });
+                    set_rule(
+                        sh,
+                        if m == Mode::Off {
+                            BTreeSet::new()
+                        } else {
+                            known_ids(sh)
+                        },
+                    );
                     if let Err(e) = c.save() {
                         msg += &format!(" (aviso: config não gravada: {e})");
                     }
@@ -697,7 +872,11 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
         ["list"] => {
             let mut v: Vec<String> = sh.pads.lock().unwrap().values().map(|p| p.line()).collect();
             v.sort();
-            if v.is_empty() { "nenhum pad".to_string() } else { v.join("\n") }
+            if v.is_empty() {
+                "nenhum pad".to_string()
+            } else {
+                v.join("\n")
+            }
         }
         ["debug", v @ ("on" | "off")] => {
             sh.debug.store(*v == "on", Ordering::Relaxed);
@@ -705,17 +884,28 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
         }
         ["rumble"] | ["rumble", "reset"] => {
             let reset = w.len() == 2;
-            let mut v: Vec<String> = sh.rumbles.lock().unwrap().iter().map(|(p, (id, r))| {
-                let mut r = r.lock().unwrap();
-                if reset {
-                    *r = Stats::default();
-                }
-                format!("{}  {id}  {}", p.display(), r.status())
-            }).collect();
+            let mut v: Vec<String> = sh
+                .rumbles
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(p, (id, r))| {
+                    let mut r = r.lock().unwrap();
+                    if reset {
+                        *r = Stats::default();
+                    }
+                    format!("{}  {id}  {}", p.display(), r.status())
+                })
+                .collect();
             v.sort();
-            if v.is_empty() { "nenhum pad".to_string() } else { v.join("\n") }
+            if v.is_empty() {
+                "nenhum pad".to_string()
+            } else {
+                v.join("\n")
+            }
         }
-        _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]".to_string(),
+        _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]"
+            .to_string(),
     };
     writeln!(s, "{reply}")
 }
@@ -745,7 +935,11 @@ fn serve(sh: Arc<Shared>) -> io::Result<()> {
 
 pub fn run() -> io::Result<()> {
     let cfg = Config::load();
-    log!("pad360: modo {}, merge_motors={}", cfg.mode.as_str(), cfg.merge_motors);
+    log!(
+        "pad360: modo {}, merge_motors={}",
+        cfg.mode.as_str(),
+        cfg.merge_motors
+    );
     let sh = Arc::new(Shared {
         cfg: Mutex::new(cfg),
         epoch: AtomicU64::new(0),
@@ -771,7 +965,15 @@ pub fn run() -> io::Result<()> {
         }
     });
     let ifd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    if ifd < 0 || unsafe { libc::inotify_add_watch(ifd, c"/dev/input".as_ptr(), libc::IN_CREATE | libc::IN_DELETE) } < 0 {
+    if ifd < 0
+        || unsafe {
+            libc::inotify_add_watch(
+                ifd,
+                c"/dev/input".as_ptr(),
+                libc::IN_CREATE | libc::IN_DELETE,
+            )
+        } < 0
+    {
         return Err(io::Error::last_os_error());
     }
     let mut known = HashSet::new();
@@ -780,7 +982,11 @@ pub fn run() -> io::Result<()> {
         scan(&sh, &mut known);
         // acorda a cada 500 ms para notar a troca de modo; a cada 10 s tenta de novo nós sem permissão
         loop {
-            let mut p = libc::pollfd { fd: ifd, events: libc::POLLIN, revents: 0 };
+            let mut p = libc::pollfd {
+                fd: ifd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
             let ev = unsafe { libc::poll(&mut p, 1, 500) } > 0;
             if TERM.load(Ordering::Relaxed) {
                 shutdown(&sh);
@@ -812,11 +1018,18 @@ mod tests {
         let iface = t.join("usb1/1-2/1-2:1.0/input/input5");
         std::fs::create_dir_all(&iface).unwrap();
         let usb = t.join("usb1/1-2");
-        for f in [usb.join("authorized"), usb.join("idVendor"), t.join("usb1/1-2/1-2:1.0/authorized")] {
+        for f in [
+            usb.join("authorized"),
+            usb.join("idVendor"),
+            t.join("usb1/1-2/1-2:1.0/authorized"),
+        ] {
             std::fs::write(f, "1").unwrap();
         }
         assert_eq!(find_usb_dir(&iface), Some(usb)); // pula a interface (só `authorized`)
-        assert_eq!(find_usb_dir(&t.join("usb1/1-2/1-2:1.0/input")), find_usb_dir(&iface));
+        assert_eq!(
+            find_usb_dir(&t.join("usb1/1-2/1-2:1.0/input")),
+            find_usb_dir(&iface)
+        );
         let bt = t.join("bt/hci0/input7");
         std::fs::create_dir_all(&bt).unwrap();
         assert_eq!(find_usb_dir(&bt), None);
@@ -850,18 +1063,45 @@ mod tests {
 
     #[test]
     fn constant() {
-        for (l, m) in [(0, 0), (16384, 32768), (-16384, 32768), (32767, 65534), (-32767, 65534), (-32768, 65535)] {
-            let mut k = FFEffectKind::Constant { level: l, envelope: FFEnvelope { attack_length: 0, attack_level: 0, fade_length: 0, fade_level: 0 } };
+        for (l, m) in [
+            (0, 0),
+            (16384, 32768),
+            (-16384, 32768),
+            (32767, 65534),
+            (-32767, 65534),
+            (-32768, 65535),
+        ] {
+            let mut k = FFEffectKind::Constant {
+                level: l,
+                envelope: FFEnvelope {
+                    attack_length: 0,
+                    attack_level: 0,
+                    fade_length: 0,
+                    fade_level: 0,
+                },
+            };
             constant_to_rumble(&mut k);
-            assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: a, weak_magnitude: b } if a == m && b == 0), "{l}");
+            assert!(
+                matches!(k, FFEffectKind::Rumble { strong_magnitude: a, weak_magnitude: b } if a == m && b == 0),
+                "{l}"
+            );
         }
     }
 
     #[test]
     fn merge() {
-        let mut k = FFEffectKind::Rumble { strong_magnitude: 100, weak_magnitude: 40000 };
+        let mut k = FFEffectKind::Rumble {
+            strong_magnitude: 100,
+            weak_magnitude: 40000,
+        };
         merge_motors(&mut k);
-        assert!(matches!(k, FFEffectKind::Rumble { strong_magnitude: 40000, weak_magnitude: 0 }));
+        assert!(matches!(
+            k,
+            FFEffectKind::Rumble {
+                strong_magnitude: 40000,
+                weak_magnitude: 0
+            }
+        ));
         let mut k = FFEffectKind::Damper;
         merge_motors(&mut k);
         assert!(matches!(k, FFEffectKind::Damper));

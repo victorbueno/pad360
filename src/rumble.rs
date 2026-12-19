@@ -14,7 +14,10 @@ pub struct Stats {
 
 impl Stats {
     pub fn status(&self) -> String {
-        format!("uploads={} enviados={} plays={} enviados={}", self.recv, self.sent, self.plays_recv, self.plays_sent)
+        format!(
+            "uploads={} enviados={} plays={} enviados={}",
+            self.recv, self.sent, self.plays_recv, self.plays_sent
+        )
     }
 }
 
@@ -46,7 +49,11 @@ impl PlayGate {
 
     /// Chamar a cada tick: `true` quando um replay adiado precisa ir ao pad (o efeito ia acabar).
     pub fn tick(&mut self, now_ms: u64, len_ms: u16) -> bool {
-        if self.replay_pending && self.playing && !self.infinite && self.until_ms.saturating_sub(now_ms) <= 100 {
+        if self.replay_pending
+            && self.playing
+            && !self.infinite
+            && self.until_ms.saturating_sub(now_ms) <= 100
+        {
             self.start(now_ms, len_ms);
             return true;
         }
@@ -69,7 +76,11 @@ pub struct Throttle<T> {
 impl<T: PartialEq + Clone> Throttle<T> {
     /// `sent`: o dado que acabou de ir ao pad real (primeiro upload).
     pub fn new(sent: T, now_ms: u64) -> Self {
-        Throttle { sent, pending: None, last_ms: now_ms }
+        Throttle {
+            sent,
+            pending: None,
+            last_ms: now_ms,
+        }
     }
 
     /// Novo upload do jogo. `Some(d)`: mandar `d` ao pad agora; `None`: igual ao enviado ou adiado.

@@ -40,12 +40,18 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { mode: Mode::Xinput, merge_motors: true, ignore: vec![] }
+        Config {
+            mode: Mode::Xinput,
+            merge_motors: true,
+            ignore: vec![],
+        }
     }
 }
 
 fn env_path(var: &str, default: &str) -> PathBuf {
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| default.into())
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default.into())
 }
 
 pub fn config_path() -> PathBuf {
@@ -100,13 +106,19 @@ mod tests {
         assert!(toml::to_string(&c).unwrap().contains("mode = \"dinput\""));
         for m in [Mode::Xinput, Mode::Dinput, Mode::Off] {
             assert_eq!(Mode::parse(m.as_str()), Some(m));
-            let c = Config { mode: m, ..Config::default() };
+            let c = Config {
+                mode: m,
+                ..Config::default()
+            };
             let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
             assert_eq!(back.mode, m);
         }
         assert_eq!(Mode::parse("x"), None);
         // config antiga (rumble adaptativo, removido) continua carregando e não é mais gravada
-        let c: Config = toml::from_str("rumble = \"adaptive\"\nlevels = [[0,100],[35,0],[60,0],[85,0],[100,100]]").unwrap();
+        let c: Config = toml::from_str(
+            "rumble = \"adaptive\"\nlevels = [[0,100],[35,0],[60,0],[85,0],[100,100]]",
+        )
+        .unwrap();
         let out = toml::to_string(&c).unwrap();
         assert!(!out.contains("rumble") && !out.contains("levels"), "{out}");
     }

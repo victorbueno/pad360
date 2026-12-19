@@ -19,7 +19,15 @@ fn ask(cmd: &str) -> std::io::Result<String> {
 fn doctor() -> i32 {
     let mut bad = 0;
     let mut check = |ok: bool, msg: &str, fix: &str| {
-        println!("[{}] {msg}{}", if ok { " ok " } else { "FALHA" }, if ok { String::new() } else { format!("\n        -> {fix}") });
+        println!(
+            "[{}] {msg}{}",
+            if ok { " ok " } else { "FALHA" },
+            if ok {
+                String::new()
+            } else {
+                format!("\n        -> {fix}")
+            }
+        );
         bad += i32::from(!ok);
     };
     check(
@@ -48,7 +56,12 @@ fn doctor() -> i32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let code = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["daemon"] => match daemon::run() {
             Ok(()) => 0,
             Err(e) => {
@@ -75,18 +88,25 @@ fn main() {
             println!("pad360 {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        ["mode"] | ["mode", _] | ["debug", _] | ["rumble"] | ["rumble", _] => match ask(&args.join(" ")) {
-            Ok(r) => {
-                print!("{r}");
-                i32::from(r.starts_with("erro"))
+        ["mode"] | ["mode", _] | ["debug", _] | ["rumble"] | ["rumble", _] => {
+            match ask(&args.join(" ")) {
+                Ok(r) => {
+                    print!("{r}");
+                    i32::from(r.starts_with("erro"))
+                }
+                Err(e) => {
+                    eprintln!(
+                        "daemon indisponível ({}): {e}",
+                        config::socket_path().display()
+                    );
+                    1
+                }
             }
-            Err(e) => {
-                eprintln!("daemon indisponível ({}): {e}", config::socket_path().display());
-                1
-            }
-        },
+        }
         _ => {
-            eprintln!("uso: pad360 list | doctor | --version | daemon | mode [xinput|dinput|off] | debug on|off | rumble [reset]");
+            eprintln!(
+                "uso: pad360 list | doctor | --version | daemon | mode [xinput|dinput|off] | debug on|off | rumble [reset]"
+            );
             2
         }
     };
