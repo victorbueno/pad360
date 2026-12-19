@@ -23,7 +23,13 @@
 
 ## Instalação
 
-Escolha a sua distro. Os comandos abaixo baixam a [última release](https://github.com/victorbueno/pad360/releases/latest) sozinhos. Todos os pacotes são estáticos, para x86_64 ou aarch64 (ARM), e não têm dependências.
+Primeiro, pegue uma vez a versão da [última release](https://github.com/victorbueno/pad360/releases/latest) (os comandos abaixo usam `$V`):
+
+```bash
+V=$(curl -fsSL https://api.github.com/repos/victorbueno/pad360/releases/latest | sed -n 's/.*"tag_name": "v\(.*\)".*/\1/p'); echo "$V"
+```
+
+Depois escolha a sua distro. Todos os pacotes são estáticos, para x86_64 ou aarch64 (ARM), e não têm dependências.
 
 ### Arch Linux, Omarchy, Manjaro, EndeavourOS
 
@@ -36,7 +42,7 @@ sudo systemctl enable --now pad360
 ### Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS
 
 ```bash
-V=$(curl -fsSL https://api.github.com/repos/victorbueno/pad360/releases/latest | sed -n 's/.*"tag_name": "v\(.*\)".*/\1/p'); A=$(dpkg --print-architecture)   # amd64 ou arm64
+A=$(dpkg --print-architecture)   # amd64 ou arm64
 curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360_${V}_$A.deb
 sudo apt install ./pad360_${V}_$A.deb
 sudo systemctl enable --now pad360
@@ -45,7 +51,7 @@ sudo systemctl enable --now pad360
 ### Fedora, RHEL, Rocky, AlmaLinux
 
 ```bash
-V=$(curl -fsSL https://api.github.com/repos/victorbueno/pad360/releases/latest | sed -n 's/.*"tag_name": "v\(.*\)".*/\1/p'); A=$(uname -m)                    # x86_64 ou aarch64
+A=$(uname -m)                    # x86_64 ou aarch64
 curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-1.$A.rpm
 sudo dnf install ./pad360-$V-1.$A.rpm
 sudo systemctl enable --now pad360
@@ -54,7 +60,7 @@ sudo systemctl enable --now pad360
 ### openSUSE
 
 ```bash
-V=$(curl -fsSL https://api.github.com/repos/victorbueno/pad360/releases/latest | sed -n 's/.*"tag_name": "v\(.*\)".*/\1/p'); A=$(uname -m)
+A=$(uname -m)
 curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-1.$A.rpm
 sudo zypper --no-gpg-checks install ./pad360-$V-1.$A.rpm
 sudo systemctl enable --now pad360
@@ -63,7 +69,7 @@ sudo systemctl enable --now pad360
 ### Qualquer outra distro (NixOS, Gentoo, Void, Alpine...)
 
 ```bash
-V=$(curl -fsSL https://api.github.com/repos/victorbueno/pad360/releases/latest | sed -n 's/.*"tag_name": "v\(.*\)".*/\1/p'); A=$(uname -m)
+A=$(uname -m)
 curl -LO https://github.com/victorbueno/pad360/releases/download/v$V/pad360-$V-linux-$A.tar.gz
 tar xzf pad360-$V-linux-$A.tar.gz && cd pad360-$V-linux-$A
 sudo make install
