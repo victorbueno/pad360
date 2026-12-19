@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banner.svg" alt="pad360: any generic gamepad becomes an Xbox 360 pad on Linux" width="100%"></p>
+<p align="center"><img src="assets/banner.png" alt="pad360: any generic gamepad becomes an Xbox 360 pad on Linux" width="100%"></p>
 <p align="center">
   <a href="https://github.com/victorbueno/pad360/actions/workflows/ci.yml"><img src="https://github.com/victorbueno/pad360/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://codecov.io/gh/victorbueno/pad360"><img src="https://codecov.io/gh/victorbueno/pad360/graph/badge.svg" alt="coverage"></a>
