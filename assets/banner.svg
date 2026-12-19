@@ -10,7 +10,7 @@
     <circle cx="92" cy="128" r="14" fill="#0b0f19"/><circle cx="164" cy="146" r="14" fill="#0b0f19"/>
     <text x="128" y="64" text-anchor="middle" font-family="monospace" font-weight="700" font-size="34" fill="#e5e7eb">360</text>
   </g>
-  <text x="330" y="160" font-family="Inter,system-ui,sans-serif" font-weight="800" font-size="92" fill="#f9fafb">pad360</text>
-  <text x="334" y="214" font-family="Inter,system-ui,sans-serif" font-size="32" fill="#9ca3af">Any generic gamepad becomes an Xbox 360 pad on Linux.</text>
-  <text x="334" y="260" font-family="monospace" font-size="24" fill="#4ade80">PS1/PS2 adapters · DragonRise · "USB Gamepad" · with rumble</text>
+  <text x="330" y="160" font-family="Inter,system-ui,sans-serif" font-weight="800" font-size="92" fill="#f9fafb" textLength="330" lengthAdjust="spacingAndGlyphs">pad360</text>
+  <text x="334" y="214" font-family="Inter,system-ui,sans-serif" font-size="30" fill="#9ca3af" textLength="790" lengthAdjust="spacingAndGlyphs">Any generic gamepad becomes an Xbox 360 pad on Linux.</text>
+  <text x="334" y="260" font-family="monospace" font-size="22" fill="#4ade80" textLength="790" lengthAdjust="spacingAndGlyphs">PS1/PS2 adapters · DragonRise · "USB Gamepad" · with rumble</text>
 </svg>
