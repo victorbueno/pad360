@@ -9,7 +9,7 @@ license=(MIT)
 depends=(systemd)
 makedepends=(cargo)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('6bf83ca19b0f8c16cace36822c306b1019d1063ce73bddf69b0a70064dc65543')
+sha256sums=('ca8c40574eb630928d7d77145650a8c9fb8406689081db063de4bd00202e5834')
 
 prepare() {
   cd "$pkgname-$pkgver"
