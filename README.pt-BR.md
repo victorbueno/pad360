@@ -35,9 +35,11 @@ Depois escolha a sua distro. Todos os pacotes são estáticos, para x86_64 ou aa
 
 ```bash
 git clone https://github.com/victorbueno/pad360 && cd pad360
-makepkg -si
+makepkg -si          # compila do código-fonte com cargo
 sudo systemctl enable --now pad360
 ```
+
+Um pacote no AUR (`pad360-bin`) está planejado.
 
 ### Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS
 

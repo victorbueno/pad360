@@ -35,9 +35,11 @@ Then pick your distro. All packages are static, x86_64 or aarch64 (ARM), and nee
 
 ```bash
 git clone https://github.com/victorbueno/pad360 && cd pad360
-makepkg -si
+makepkg -si          # builds from source with cargo
 sudo systemctl enable --now pad360
 ```
+
+An AUR package (`pad360-bin`) is planned.
 
 ### Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS
 
