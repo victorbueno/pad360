@@ -1,6 +1,6 @@
 [package]
 name = "pad360"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Turns generic DirectInput gamepads (PS1/PS2 adapters, DragonRise) into a virtual Xbox 360 pad on Linux, with rumble"
 license = "MIT"
