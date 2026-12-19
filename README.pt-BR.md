@@ -1,0 +1,129 @@
+<p align="center"><img src="assets/banner.svg" alt="pad360: qualquer controle genérico vira um Xbox 360 no Linux" width="100%"></p>
+<p align="center">
+  <a href="https://github.com/victorbueno/pad360/actions/workflows/ci.yml"><img src="https://github.com/victorbueno/pad360/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://codecov.io/gh/victorbueno/pad360"><img src="https://codecov.io/gh/victorbueno/pad360/graph/badge.svg" alt="coverage"></a>
+  <a href="https://github.com/victorbueno/pad360/releases/latest"><img src="https://img.shields.io/github/v/release/victorbueno/pad360" alt="latest release"></a>
+  <a href="https://github.com/victorbueno/pad360/commits/main"><img src="https://img.shields.io/github/last-commit/victorbueno/pad360" alt="last commit"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/victorbueno/pad360" alt="license MIT"></a>
+</p>
+
+# pad360: use qualquer controle genérico como Xbox 360 no Linux
+
+**O pad360 é um pequeno daemon Linux que transforma controles genéricos DirectInput/HID (controles de PS1/PS2 em adaptador USB, DragonRise, "USB Gamepad", Twin USB e pads sem marca parecidos) em um controle Xbox 360 virtual, com vibração (force feedback) funcionando.** Steam, Proton, Wine, SDL e jogos nativos passam a ver um pad XInput padrão, com o layout de botões certo e sem configurar jogo por jogo.
+
+> 🇬🇧 [Read in English](README.md)
+
+## O problema que ele resolve
+
+- **Controle não detectado no Steam, Proton ou Wine.** Adaptadores USB baratos aparecem como um joystick cru, com layout errado ou desconhecido.
+- **Botões trocados** (L1/R1 e L2/R2 nos lugares errados, Cross/Circle invertidos, D-pad virando eixo).
+- **Gatilhos (L2/R2) sem funcionar** ou presos em um único eixo.
+- **Sem vibração** em controles de PS1/PS2 por adaptador USB.
+- **Cada jogo pede o próprio mapeamento.** O pad360 mapeia o controle uma vez, no nível do sistema.
+
+## Instalação (Arch / Omarchy / qualquer distro com systemd)
+
+```bash
+git clone https://github.com/victorbueno/pad360 && cd pad360
+sudo make install                       # compila com cargo, instala o binário e a unit do systemd
+sudo systemctl enable --now pad360
+pad360 doctor                           # confere tudo e diz como corrigir o que faltar
+```
+
+É só isso: plugue o controle e jogue. No Arch, `makepkg -si` com o `PKGBUILD` incluído faz o mesmo pelo pacman (pacote no AUR planejado).
+
+Requisitos: Linux com o módulo `uinput` (todo kernel comum), systemd e Rust (`cargo`) para compilar.
+
+## Como funciona (convenções, sem configurar)
+
+| Convenção | O que o pad360 faz por padrão |
+|---|---|
+| **Quais controles** | Todo dispositivo evdev com cara de joystick **sem driver dedicado no kernel**. Controles Xbox, DualShock/DualSense e Switch ficam de fora de propósito. |
+| **Mapeamento** | Buscado no [SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) da comunidade (embutido), com o mesmo GUID que o SDL calcula. Controle desconhecido recebe um layout padrão. |
+| **Modo** | `xinput`: um Xbox 360 com fio virtual (`045e:028e`). |
+| **Controle cru** | Escondido enquanto o pad360 o controla, para os jogos não verem dois controles. |
+| **Vibração** | Repassada ao controle real; controles de um motor recebem o maior dos dois motores. |
+| **Hotplug** | Plugue e desplugue quando quiser. Um pad virtual por pad real. |
+| **Arquivo de config** | Nenhum é necessário. Opcional: `/etc/pad360/config.toml`. |
+
+### Modos
+
+Troque em tempo de execução, sem reiniciar: `pad360 mode xinput|dinput|off`.
+
+| Modo | Para quê |
+|---|---|
+| `xinput` (padrão) | Jogos modernos, Steam, Proton, SDL. |
+| `dinput` | Jogos antigos que só leem DirectInput e precisam de L2/R2 como botões. |
+| `off` | Controle cru, como se o pad360 não existisse. Para jogos com mods próprios de controle. |
+
+### Comandos
+
+```text
+pad360 list              pads detectados, GUID e qual mapeamento foi usado
+pad360 doctor            confere uinput, o daemon e os pads; mostra a correção de cada falha
+pad360 mode [modo]       mostra ou troca o modo
+pad360 rumble [reset]    contadores de vibração por pad (updates e plays recebidos x enviados)
+pad360 debug on|off      loga cada efeito de force feedback
+pad360 --version
+```
+
+### Config opcional: `/etc/pad360/config.toml`
+
+```toml
+mode = "xinput"        # xinput | dinput | off
+merge_motors = true    # controles de um motor: strong = weak = max(strong, weak)
+ignore = ["0810:0001"] # vendor:product (hex) de pads que o pad360 não deve tocar
+```
+
+Suas próprias linhas de mapeamento SDL ficam em `/etc/pad360/mappings.txt` (mesmo formato do `gamecontrollerdb.txt`) e vencem o banco embutido.
+
+## Perguntas frequentes
+
+**O pad360 funciona com controles de PS1/PS2 em adaptador USB?**
+Sim, esse é o alvo principal (por exemplo `0810:0001`, "Twin USB Gamepad", "Dual PSX Adaptor"), inclusive a vibração.
+
+**Funciona com Steam e Proton?**
+Sim. O Steam vê um Xbox 360 de verdade. Se você também ativou o Steam Input para controles genéricos, desative-o para o controle cru e evite duplicar.
+
+**É seguro? Por que roda como root?**
+Criar dispositivos virtuais (`/dev/uinput`) e esconder o controle cru exige root. O socket de controle `/run/pad360.sock` é `root:input` com permissão `0660`.
+
+**Funciona em Wayland / Hyprland / X11?**
+Sim. Ele atua abaixo do servidor gráfico, em evdev e uinput.
+
+**Funciona com controles Bluetooth?**
+Qualquer controle que apareça como joystick evdev sem driver dedicado funciona. Os que têm driver (DualShock, DualSense, Xbox, Switch Pro) já funcionam nativamente e são ignorados.
+
+**Qual a diferença para xboxdrv, antimicrox ou Steam Input?**
+O xboxdrv não é mais mantido e exige configuração manual por controle. O antimicrox e o Steam Input remapeiam dentro de um único aplicativo. O pad360 atua no sistema todo, é automático (usa o banco SDL) e repassa a vibração.
+
+## Solução de problemas
+
+| Sintoma | Causa e correção |
+|---|---|
+| `pad360 doctor` diz que o daemon não responde | `sudo systemctl enable --now pad360`. Se já está rodando, entre no grupo `input`: `sudo usermod -aG input $USER`, depois saia e entre na sessão. |
+| `/dev/uinput` não existe | `sudo modprobe uinput`. O serviço roda isso a cada inicialização. |
+| Controle não aparece na lista | Ele tem driver nativo (Xbox, DualShock, DualSense, Switch), está em `ignore` ou não é um joystick evdev. Veja `pad360 list` e `dmesg`. |
+| O jogo ainda vê dois controles | O pad está em `mode = "off"` ou o Steam Input também o remapeia. Rode `pad360 mode xinput`. |
+| L2/R2 viram um único eixo em jogo DirectInput | Comportamento do Wine/Windows para pads Xbox. Use `pad360 mode dinput` nesse jogo. |
+| Botões trocados | A entrada do banco SDL está errada para a sua revisão. Coloque a linha corrigida em `/etc/pad360/mappings.txt` e abra uma issue com a saída de `pad360 list`. |
+| Vibração fraca ou travando | Adaptadores PlayStation têm um motor quase liga/desliga. `pad360 rumble` mostra o tráfego; `merge_motors = true` (padrão) põe toda a força no motor forte. |
+| Pad continua escondido após `systemctl stop pad360` | Replugue o controle, ou use `pad360 mode off` antes de parar. |
+
+## Status e roadmap
+
+- [x] Descoberta, mapeamento SDL, modos `xinput`/`dinput`/`off`, vibração com redução de tráfego, hotplug, `doctor`.
+- [ ] `pad360 learn`: mapear um controle desconhecido botão a botão e gravar a linha SDL.
+- [ ] Pacote no AUR e PID USB próprio para o modo `dinput` (hoje `1209:0001`, um PID de teste).
+- [ ] Mensagens do CLI em inglês (hoje em português).
+
+## Desenvolvimento
+
+```bash
+cargo test    # GUID, parser do banco, tradução de eventos: sem hardware
+PAD360_NO_HIDE=1 PAD360_SOCKET=$XDG_RUNTIME_DIR/pad360.sock PAD360_CONFIG=/tmp/c.toml pad360 daemon   # sem root
+```
+
+## Licença
+
+MIT. O `gamecontrollerdb.txt` embutido vem do [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) (licença zlib).

@@ -1,9 +1,10 @@
 [Unit]
-Description=pad360 - controles genéricos como Xbox 360 virtual
+Description=pad360 - generic gamepads as a virtual Xbox 360 pad
 After=systemd-udevd.service
 
 [Service]
 Type=simple
+ExecStartPre=-/usr/bin/modprobe uinput
 ExecStart=/usr/bin/pad360 daemon
 Restart=always
 RestartSec=2
