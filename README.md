@@ -179,9 +179,12 @@ xboxdrv is unmaintained and needs manual config per pad. antimicrox and Steam In
 ## Development
 
 ```bash
-cargo test    # GUID, database parser, event translation: no hardware needed
+cargo test              # unit + CLI tests, no hardware or root needed
+cargo llvm-cov --summary-only   # coverage (needs cargo-llvm-cov)
 PAD360_NO_HIDE=1 PAD360_SOCKET=$XDG_RUNTIME_DIR/pad360.sock PAD360_CONFIG=/tmp/c.toml pad360 daemon   # no root
 ```
+
+The coverage badge counts what runs without hardware. The paths that talk to a real pad (force-feedback translation, `uinput` device creation, hiding the raw node) need a physical device, so they are verified by hand on real pads and not by CI.
 
 ## Contributing
 

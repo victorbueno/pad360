@@ -66,6 +66,22 @@ pub struct Shared {
     no_hide: bool,
 }
 
+impl Shared {
+    fn new(cfg: Config, maps: Mappings, no_hide: bool) -> Shared {
+        Shared {
+            cfg: Mutex::new(cfg),
+            epoch: AtomicU64::new(0),
+            pads: Mutex::new(HashMap::new()),
+            offlisted: Mutex::new(HashSet::new()),
+            debug: AtomicBool::new(false),
+            rule: Mutex::new(BTreeSet::new()),
+            rumbles: Mutex::new(HashMap::new()),
+            maps,
+            no_hide,
+        }
+    }
+}
+
 fn raw_caps(dev: &RawDevice) -> Caps {
     let keys = dev
         .supported_keys()
@@ -940,17 +956,7 @@ pub fn run() -> io::Result<()> {
         cfg.mode.as_str(),
         cfg.merge_motors
     );
-    let sh = Arc::new(Shared {
-        cfg: Mutex::new(cfg),
-        epoch: AtomicU64::new(0),
-        pads: Mutex::new(HashMap::new()),
-        offlisted: Mutex::new(HashSet::new()),
-        debug: AtomicBool::new(false),
-        rule: Mutex::new(BTreeSet::new()),
-        rumbles: Mutex::new(HashMap::new()),
-        maps: Mappings::load(),
-        no_hide: config::no_hide(),
-    });
+    let sh = Arc::new(Shared::new(cfg, Mappings::load(), config::no_hide()));
     if sh.cfg.lock().unwrap().mode == Mode::Off {
         set_rule(&sh, BTreeSet::new()); // sobra de um daemon que morreu sem limpar
     }
@@ -1011,6 +1017,7 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
     use evdev::FFEnvelope;
+    use std::io::Read;
 
     #[test]
     fn usb_dir() {
@@ -1105,5 +1112,138 @@ mod tests {
         let mut k = FFEffectKind::Damper;
         merge_motors(&mut k);
         assert!(matches!(k, FFEffectKind::Damper));
+    }
+
+    /// Env shared by the tests below: config and udev rule go to a temp dir, never to /etc or /run.
+    fn test_env() -> PathBuf {
+        use std::sync::OnceLock;
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        DIR.get_or_init(|| {
+            let d = std::env::temp_dir().join(format!("pad360-test-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            unsafe {
+                std::env::set_var("PAD360_CONFIG", d.join("config.toml"));
+                std::env::set_var("PAD360_UDEV_RULE", d.join("rules/71-pad360.rules"));
+            }
+            d
+        })
+        .clone()
+    }
+
+    fn shared(no_hide: bool) -> Shared {
+        test_env();
+        Shared::new(Config::default(), Mappings::embedded(), no_hide)
+    }
+
+    fn ask(sh: &Shared, cmd: &str) -> String {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        writeln!(b, "{cmd}").unwrap();
+        handle_client(sh, a).unwrap();
+        let mut r = String::new();
+        b.read_to_string(&mut r).unwrap();
+        r.trim_end().to_string()
+    }
+
+    fn pad(path: &str, id: &str) -> PadInfo {
+        PadInfo {
+            path: path.into(),
+            name: "USB Gamepad".into(),
+            id: id.into(),
+            guid: "g".into(),
+            mapping: "m".into(),
+            origin: Origin::Fallback,
+        }
+    }
+
+    #[test]
+    fn socket_mode_get_set_and_errors() {
+        let sh = shared(true);
+        assert_eq!(ask(&sh, "mode"), "xinput");
+        assert!(ask(&sh, "mode bogus").starts_with("error"));
+        assert_eq!(sh.epoch.load(Ordering::Relaxed), 0);
+        assert_eq!(ask(&sh, "mode dinput"), "ok: dinput");
+        assert_eq!(ask(&sh, "mode"), "dinput");
+        assert_eq!(sh.epoch.load(Ordering::Relaxed), 1);
+        // same mode again: no new epoch, so sessions are not recreated
+        assert_eq!(ask(&sh, "mode dinput"), "ok: dinput");
+        assert_eq!(sh.epoch.load(Ordering::Relaxed), 1);
+        // the choice is persisted for the next boot
+        let saved = std::fs::read_to_string(config::config_path()).unwrap();
+        assert!(saved.contains("dinput"), "{saved}");
+        assert!(ask(&sh, "frobnicate").starts_with("error: commands"));
+    }
+
+    #[test]
+    fn socket_list_debug_and_rumble() {
+        let sh = shared(true);
+        assert_eq!(ask(&sh, "list"), "no pads");
+        assert_eq!(ask(&sh, "rumble"), "no pads");
+        sh.pads.lock().unwrap().insert(
+            "/dev/input/event9".into(),
+            pad("/dev/input/event9", "0810:0001"),
+        );
+        let l = ask(&sh, "list");
+        assert!(l.contains("0810:0001") && l.contains("fallback"), "{l}");
+        assert_eq!(known_ids(&sh), BTreeSet::from(["0810:0001".to_string()]));
+
+        assert!(ask(&sh, "debug on").starts_with("ok: debug on"));
+        assert!(sh.debug.load(Ordering::Relaxed));
+        ask(&sh, "debug off");
+        assert!(!sh.debug.load(Ordering::Relaxed));
+
+        let st = Arc::new(Mutex::new(Stats::default()));
+        sh.rumbles
+            .lock()
+            .unwrap()
+            .insert("/dev/input/event9".into(), ("0810:0001".into(), st.clone()));
+        assert!(ask(&sh, "rumble").contains("0810:0001"));
+        assert!(ask(&sh, "rumble reset").contains("0810:0001"));
+    }
+
+    #[test]
+    fn udev_rule_is_written_and_removed() {
+        let sh = shared(false);
+        let path = config::udev_rule_path();
+        set_rule(&sh, BTreeSet::from(["0810:0001".to_string()]));
+        let t = std::fs::read_to_string(&path).unwrap();
+        assert!(t.contains("0810") && t.contains("0001"), "{t}");
+        // same ids again: nothing to do
+        set_rule(&sh, BTreeSet::from(["0810:0001".to_string()]));
+        set_rule(&sh, BTreeSet::new());
+        assert!(!path.exists());
+        // no_hide (unprivileged mode) never touches the rule
+        let sh = shared(true);
+        set_rule(&sh, BTreeSet::from(["1234:abcd".to_string()]));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn inotify_reports_created_and_removed_names() {
+        let dir = test_env().join("watch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        let c = cstr(&dir);
+        assert!(
+            unsafe { libc::inotify_add_watch(fd, c.as_ptr(), libc::IN_CREATE | libc::IN_DELETE) }
+                >= 0
+        );
+        std::fs::write(dir.join("event77"), "").unwrap();
+        std::fs::remove_file(dir.join("event77")).unwrap();
+        let names = drain_inotify(fd);
+        assert_eq!(names, ["event77", "event77"]);
+        assert!(drain_inotify(fd).is_empty());
+        unsafe { libc::close(fd) };
+    }
+
+    #[test]
+    fn pad_info_line_and_local_scan() {
+        let l = pad("/dev/input/event3", "0810:0001").line();
+        assert!(
+            l.starts_with("/dev/input/event3  0810:0001") && l.contains("mapping=fallback"),
+            "{l}"
+        );
+        // reads /dev/input without grabbing anything; the result depends on the machine
+        let _ = local_list();
+        assert!(event_nodes().windows(2).all(|w| w[0] <= w[1]));
     }
 }

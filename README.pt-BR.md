@@ -179,9 +179,12 @@ O xboxdrv não é mais mantido e exige configuração manual por controle. O ant
 ## Desenvolvimento
 
 ```bash
-cargo test    # GUID, parser do banco, tradução de eventos: sem hardware
+cargo test              # testes unitários e de CLI, sem hardware nem root
+cargo llvm-cov --summary-only   # cobertura (precisa do cargo-llvm-cov)
 PAD360_NO_HIDE=1 PAD360_SOCKET=$XDG_RUNTIME_DIR/pad360.sock PAD360_CONFIG=/tmp/c.toml pad360 daemon   # sem root
 ```
+
+O badge de cobertura conta o que roda sem hardware. Os trechos que falam com um controle de verdade (tradução do force feedback, criação do dispositivo `uinput`, esconder o nó cru) precisam de um aparelho físico, então são verificados à mão em pads reais e não pela CI.
 
 ## Como contribuir
 
