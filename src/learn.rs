@@ -161,6 +161,15 @@ pub enum Outcome {
     Aborted,
 }
 
+/// Axis number of a learned source such as `a0`, `+a3`, `a2~`.
+fn axis_idx(s: &str) -> Option<u32> {
+    s.trim_start_matches(['+', '-'])
+        .strip_prefix('a')?
+        .trim_end_matches('~')
+        .parse()
+        .ok()
+}
+
 /// Asks for each control in turn and collects what the user presses.
 pub fn run(
     src: &mut dyn Source,
@@ -205,6 +214,12 @@ pub fn run(
                     let Some(hit) = det.feed(ty, code, value) else {
                         continue;
                     };
+                    // a stick still held from the previous step keeps moving its old axis: wait for a new one
+                    if let (true, Hit::Axis { idx, .. }) = (dest.is_stick(), hit) {
+                        if got.iter().flatten().any(|o| axis_idx(o) == Some(idx)) {
+                            continue;
+                        }
+                    }
                     let Some(s) = src_string(dest, hit) else {
                         let _ = writeln!(out, "  that input does not fit here, try again");
                         continue;
@@ -438,6 +453,40 @@ mod tests {
             panic!("expected Done")
         };
         assert_eq!(b, [(Dest::A, "b2".to_string())]);
+    }
+
+    #[test]
+    fn stick_ignores_an_axis_already_used() {
+        use Input::*;
+        let mut ev: std::collections::VecDeque<_> = vec![
+            Event(EV_ABS, 0, 255), // left X right
+            Event(EV_ABS, 0, 128),
+            Idle,
+            Event(EV_ABS, 0, 255), // still held while pushing down: ignored
+            Event(EV_ABS, 1, 255), // left Y down
+            Event(EV_ABS, 1, 128),
+            Idle,
+        ]
+        .into();
+        ev.extend((0..2).map(|_| Line(String::new())));
+        let mut det = det();
+        // skip the 16 controls before the left stick
+        let mut script: std::collections::VecDeque<_> =
+            (0..16).map(|_| Line(String::new())).collect();
+        script.append(&mut ev);
+        let mut out = vec![];
+        let r = run(&mut Script(script), &mut det, &mut out, &|| false);
+        let Outcome::Done(b) = r else {
+            panic!("expected Done")
+        };
+        assert_eq!(
+            b,
+            [
+                (Dest::LeftX, "a0".to_string()),
+                (Dest::LeftY, "a1".to_string())
+            ]
+        );
+        assert!(!String::from_utf8(out).unwrap().contains("already used"));
     }
 
     #[test]
