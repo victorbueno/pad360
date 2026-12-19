@@ -7,7 +7,7 @@ Thanks for helping. You do not need to write Rust to contribute: most of what th
 | You have... | Do this |
 |---|---|
 | A pad that works | Open a [pad report](https://github.com/victorbueno/pad360/issues/new?template=pad-report.yml) so it is listed as supported. |
-| A pad with swapped or missing buttons | Open a [mapping issue](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) or send the corrected SDL line as a PR. |
+| A pad with swapped or missing buttons | Run `pad360 learn`, then open a [mapping issue](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) with the line it prints, or send it as a PR. |
 | A bug | Open a [bug report](https://github.com/victorbueno/pad360/issues/new?template=bug.yml). Include the output of `pad360 doctor` and `pad360 list`. |
 | A distro we do not cover | Package it (AUR, Nix, Alpine, Gentoo, Void, COPR, PPA...) and tell us so it goes in the README. |
 | An init system other than systemd | Add a service file (OpenRC, runit, s6) under `dist/`. |
@@ -20,8 +20,8 @@ Thanks for helping. You do not need to write Rust to contribute: most of what th
 
 ## Adding or fixing a pad mapping
 
-1. Run `pad360 list` and copy the GUID of your pad.
-2. Write the corrected SDL mapping line (same format as `gamecontrollerdb.txt`, `platform:Linux`).
+1. Run `pad360 learn` and press each control when asked. It prints the SDL mapping line (same format as `gamecontrollerdb.txt`, `platform:Linux`). Without it, run `pad360 list`, copy the GUID, and write the line by hand.
+2. Check the pad works with the new line (`pad360 list` shows `mapping=...`).
 3. Put it in `data/overrides.txt` (it wins over the embedded database) with a comment saying which pad and revision, and that you verified it on hardware.
 4. Open a PR. If the entry is also wrong upstream, send it to [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) too.
 

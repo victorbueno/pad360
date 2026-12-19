@@ -62,7 +62,7 @@ pub struct Shared {
     rule: Mutex<BTreeSet<String>>,
     /// Contadores de FF por pad real (path -> id, estado).
     rumbles: Mutex<HashMap<PathBuf, RumbleSlot>>,
-    maps: Mappings,
+    maps: std::sync::RwLock<Mappings>,
     no_hide: bool,
 }
 
@@ -76,7 +76,7 @@ impl Shared {
             debug: AtomicBool::new(false),
             rule: Mutex::new(BTreeSet::new()),
             rumbles: Mutex::new(HashMap::new()),
-            maps,
+            maps: std::sync::RwLock::new(maps),
             no_hide,
         }
     }
@@ -178,6 +178,23 @@ pub fn local_list() -> Vec<PadInfo> {
                 .map(|r| r.1)
         })
         .collect()
+}
+
+/// Opens a pad for `pad360 learn`: no grab, non-blocking, plus the resting value of every axis.
+pub fn open_for_learn(path: &Path) -> io::Result<(RawDevice, Caps, HashMap<u16, i32>)> {
+    let dev = RawDevice::open(path)?;
+    set_nonblock(dev.as_raw_fd());
+    let caps = raw_caps(&dev);
+    let rest = dev
+        .get_abs_state()
+        .map(|st| {
+            caps.abs
+                .iter()
+                .map(|a| (a.0, st[a.0 as usize].value))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((dev, caps, rest))
 }
 
 fn cstr(p: &Path) -> CString {
@@ -805,7 +822,8 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
         let Ok(mut dev) = RawDevice::open(&path) else {
             continue;
         }; // sem permissão: tenta de novo na próxima varredura
-        let Some((caps, info, mapping)) = inspect(&path, &dev, &cfg, &sh.maps) else {
+        let Some((caps, info, mapping)) = inspect(&path, &dev, &cfg, &sh.maps.read().unwrap())
+        else {
             known.insert(name);
             continue;
         };
@@ -860,6 +878,20 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
     io::BufReader::new(&s).read_line(&mut line)?;
     let w: Vec<&str> = line.split_whitespace().collect();
     let reply = match w.as_slice() {
+        ["learn-save", ..] => {
+            let l = line.trim().strip_prefix("learn-save").unwrap_or("").trim();
+            match crate::mapping::save_line(l) {
+                Ok(()) => {
+                    *sh.maps.write().unwrap() = Mappings::load();
+                    "ok: saved".to_string()
+                }
+                Err(e) => format!("error: {e}"),
+            }
+        }
+        ["reload"] => {
+            *sh.maps.write().unwrap() = Mappings::load();
+            "ok: reloaded".to_string()
+        }
         ["mode"] => sh.cfg.lock().unwrap().mode.as_str().to_string(),
         ["mode", m] => match Mode::parse(m) {
             None => "error: mode must be xinput, dinput or off".to_string(),
@@ -920,7 +952,7 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
                 v.join("\n")
             }
         }
-        _ => "error: commands: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]"
+        _ => "error: commands: mode [xinput|dinput|off] | list | debug on|off | rumble [reset] | reload | learn-save <line>"
             .to_string(),
     };
     writeln!(s, "{reply}")
@@ -1124,6 +1156,7 @@ mod tests {
             unsafe {
                 std::env::set_var("PAD360_CONFIG", d.join("config.toml"));
                 std::env::set_var("PAD360_UDEV_RULE", d.join("rules/71-pad360.rules"));
+                std::env::set_var("PAD360_MAPPINGS", d.join("mappings.txt"));
             }
             d
         })
@@ -1171,6 +1204,25 @@ mod tests {
         let saved = std::fs::read_to_string(config::config_path()).unwrap();
         assert!(saved.contains("dinput"), "{saved}");
         assert!(ask(&sh, "frobnicate").starts_with("error: commands"));
+    }
+
+    #[test]
+    fn socket_learn_save_validates_and_reloads() {
+        let sh = shared(true);
+        assert!(ask(&sh, "reload").starts_with("ok"));
+        assert!(ask(&sh, "learn-save not a mapping").starts_with("error"));
+        let g = guid_hex(&guid(3, 0x1234, 0x5678, 0x0100, "Test Pad"));
+        let line = format!("{g},Test Pad,a:b0,b:b1,leftx:a0,platform:Linux,");
+        assert_eq!(ask(&sh, &format!("learn-save {line}")), "ok: saved");
+        let saved = std::fs::read_to_string(config::mappings_path()).unwrap();
+        assert!(saved.contains(&line), "{saved}");
+        // the daemon now resolves that pad from the user file
+        let (_, origin) = sh
+            .maps
+            .read()
+            .unwrap()
+            .resolve(&guid(3, 0x1234, 0x5678, 0x0100, "Test Pad"));
+        assert_eq!(origin, Origin::Override);
     }
 
     #[test]

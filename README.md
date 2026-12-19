@@ -123,6 +123,7 @@ Switch at runtime, no restart: `pad360 mode xinput|dinput|off`.
 ```text
 pad360 list              detected pads, GUID and which mapping was used
 pad360 doctor            checks uinput, the daemon and the pads; prints the fix for each failure
+pad360 learn [id]        teach pad360 a pad that is unknown or mapped wrong (press each button when asked)
 pad360 mode [mode]       show or change the mode
 pad360 rumble [reset]    rumble counters per pad (updates and plays received vs. sent)
 pad360 debug on|off      log every force-feedback effect
@@ -165,6 +166,16 @@ Any pad that shows up as an evdev joystick without a dedicated driver does. Pads
 
 xboxdrv is unmaintained and needs manual config per pad. antimicrox and Steam Input remap inside one app. pad360 is system-wide, automatic (uses the SDL database) and forwards rumble.
 
+## Teach pad360 your pad (`pad360 learn`)
+
+If your pad is not in the database, or its buttons come out swapped, record the mapping yourself. It takes about a minute and needs no root:
+
+```bash
+pad360 learn            # or: pad360 learn 0810:0001 when several pads are plugged in
+```
+
+pad360 asks for each control in turn (A, B, X, Y, shoulders, triggers, Back, Start, stick clicks, D-pad, both sticks). Press it, or press Enter to skip one. At the end it saves the mapping, applies it, and puts everything back as it was. Run `pad360 list` to see `mapping=...` for the pad. The mapping is also printed so you can share it: open a [mapping issue](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) with it and everyone with the same pad gets it.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -174,14 +185,14 @@ xboxdrv is unmaintained and needs manual config per pad. antimicrox and Steam In
 | Pad not listed | It has a native driver (Xbox, DualShock, DualSense, Switch), is in `ignore`, or is not an evdev joystick. Check `pad360 list` and `dmesg`. |
 | Game still sees two controllers | The pad is in `mode = "off"`, or Steam Input is also remapping it. Run `pad360 mode xinput`. |
 | L2/R2 act as one axis in a DirectInput game | Wine/Windows behaviour for Xbox pads. Use `pad360 mode dinput` for that game. |
-| Buttons swapped | The SDL database entry is wrong for your revision. Add the corrected line to `/etc/pad360/mappings.txt` and open an issue with the output of `pad360 list`. |
+| Buttons swapped, or an unknown pad | Run `pad360 learn` and press each control when asked. It writes the right mapping for you. |
 | Vibration too weak, or stutters | PlayStation adapters have a single on/off-like motor. `pad360 rumble` shows the traffic; `merge_motors = true` (default) puts all force on the strong motor. |
 | Pad stays hidden after `systemctl stop pad360` | Replug it, or switch to `pad360 mode off` before stopping. |
 
 ## Status and roadmap
 
 - [x] Discovery, SDL mapping, `xinput`/`dinput`/`off` modes, rumble with traffic dedupe, hotplug, `doctor`.
-- [ ] `pad360 learn`: map an unknown pad button by button and save the SDL line.
+- [x] `pad360 learn`: map an unknown pad button by button and save the SDL line.
 - [ ] AUR package, and an own USB PID for `dinput` mode (today `1209:0001`, a test PID).
 
 ## Development
@@ -201,7 +212,7 @@ Everyone can help, and most of it needs no Rust. See [CONTRIBUTING.md](CONTRIBUT
 | You have... | Do this |
 |---|---|
 | A pad that works | Open a [pad report](https://github.com/victorbueno/pad360/issues/new?template=pad-report.yml) so it is listed as supported. |
-| A pad with swapped or missing buttons | Open a [mapping issue](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) or send the corrected SDL line as a PR to `data/overrides.txt`. |
+| A pad with swapped or missing buttons | Run `pad360 learn`, then open a [mapping issue](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) with the line it prints, or send it as a PR to `data/overrides.txt`. |
 | A bug | Open a [bug report](https://github.com/victorbueno/pad360/issues/new?template=bug.yml) with the output of `pad360 doctor`. |
 | A distro we do not cover | Package it (AUR, Nix, Alpine, Gentoo, Void, COPR, PPA...) and tell us. |
 | Another init system | Add an OpenRC, runit or s6 service file under `dist/`. |

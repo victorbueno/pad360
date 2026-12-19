@@ -108,6 +108,32 @@ impl Dest {
             _ => return None,
         })
     }
+    pub fn name(self) -> &'static str {
+        use Dest::*;
+        match self {
+            A => "a",
+            B => "b",
+            X => "x",
+            Y => "y",
+            Back => "back",
+            Guide => "guide",
+            Start => "start",
+            LeftStick => "leftstick",
+            RightStick => "rightstick",
+            LeftShoulder => "leftshoulder",
+            RightShoulder => "rightshoulder",
+            DpUp => "dpup",
+            DpDown => "dpdown",
+            DpLeft => "dpleft",
+            DpRight => "dpright",
+            LeftX => "leftx",
+            LeftY => "lefty",
+            RightX => "rightx",
+            RightY => "righty",
+            LeftTrigger => "lefttrigger",
+            RightTrigger => "righttrigger",
+        }
+    }
     pub fn is_stick(self) -> bool {
         matches!(
             self,
@@ -235,7 +261,7 @@ pub fn parse_fields(name: &str, fields: &str) -> Mapping {
 }
 
 /// Linha do db; só `platform:Linux` e driver_signature 0.
-fn parse_line(line: &str) -> Option<(Guid, Mapping)> {
+pub fn parse_line(line: &str) -> Option<(Guid, Mapping)> {
     let line = line.trim();
     if line.starts_with('#') {
         return None;
@@ -248,6 +274,26 @@ fn parse_line(line: &str) -> Option<(Guid, Mapping)> {
         return None;
     }
     Some((g, parse_fields(name, rest)))
+}
+
+/// Appends one learned line to the user mappings file. Only well-formed Linux lines are accepted.
+pub fn save_line(line: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Write};
+    if line.contains('\n') || parse_line(line).is_none() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "not a valid gamecontrollerdb line for Linux",
+        ));
+    }
+    let path = crate::config::mappings_path();
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(f, "{}", line.trim())
 }
 
 fn parse_db(text: &str) -> HashMap<Guid, Mapping> {

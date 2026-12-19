@@ -55,19 +55,17 @@ enum Sig {
     Ana(f64), // 0..1 dentro da faixa da fonte
 }
 
-pub struct Translator {
-    binds: Vec<crate::mapping::Bind>,
-    btn: HashMap<u16, u32>,
-    axis: HashMap<u16, (u32, i32, i32)>,
-    hat: HashMap<u16, (u32, bool)>,
-    btn_s: HashMap<u32, bool>,
-    axis_s: HashMap<u32, f64>, // normalizado -1..1
-    hat_s: HashMap<u32, (i32, i32)>,
+/// Mapa código evdev -> índice SDL (botões `bN`, eixos `aN`, hats `hN`), como o SDL3 no Linux.
+pub struct Index {
+    pub btn: HashMap<u16, u32>,
+    /// código -> (índice, min, max)
+    pub axis: HashMap<u16, (u32, i32, i32)>,
+    /// código -> (índice do hat, é o eixo Y)
+    pub hat: HashMap<u16, (u32, bool)>,
 }
 
-impl Translator {
-    /// Índices como o SDL3 no Linux.
-    pub fn new(caps: &Caps, map: &Mapping) -> Translator {
+impl Index {
+    pub fn new(caps: &Caps) -> Index {
         let mut btn = HashMap::new();
         let ordered = caps
             .keys
@@ -92,6 +90,24 @@ impl Translator {
                 n += 1;
             }
         }
+        Index { btn, axis, hat }
+    }
+}
+
+pub struct Translator {
+    binds: Vec<crate::mapping::Bind>,
+    btn: HashMap<u16, u32>,
+    axis: HashMap<u16, (u32, i32, i32)>,
+    hat: HashMap<u16, (u32, bool)>,
+    btn_s: HashMap<u32, bool>,
+    axis_s: HashMap<u32, f64>, // normalizado -1..1
+    hat_s: HashMap<u32, (i32, i32)>,
+}
+
+impl Translator {
+    /// Índices como o SDL3 no Linux.
+    pub fn new(caps: &Caps, map: &Mapping) -> Translator {
+        let Index { btn, axis, hat } = Index::new(caps);
         Translator {
             binds: map.binds.clone(),
             btn,

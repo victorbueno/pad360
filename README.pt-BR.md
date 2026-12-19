@@ -123,6 +123,7 @@ Troque em tempo de execução, sem reiniciar: `pad360 mode xinput|dinput|off`.
 ```text
 pad360 list              pads detectados, GUID e qual mapeamento foi usado
 pad360 doctor            confere uinput, o daemon e os pads; mostra a correção de cada falha
+pad360 learn [id]        ensina ao pad360 um controle desconhecido ou mapeado errado (aperte cada botão quando pedido)
 pad360 mode [modo]       mostra ou troca o modo
 pad360 rumble [reset]    contadores de vibração por pad (updates e plays recebidos x enviados)
 pad360 debug on|off      loga cada efeito de force feedback
@@ -165,6 +166,16 @@ Qualquer controle que apareça como joystick evdev sem driver dedicado funciona.
 
 O xboxdrv não é mais mantido e exige configuração manual por controle. O antimicrox e o Steam Input remapeiam dentro de um único aplicativo. O pad360 atua no sistema todo, é automático (usa o banco SDL) e repassa a vibração.
 
+## Ensine o seu controle ao pad360 (`pad360 learn`)
+
+Se o seu controle não está no banco, ou os botões saem trocados, grave o mapeamento você mesmo. Leva cerca de um minuto e não precisa de root:
+
+```bash
+pad360 learn            # ou: pad360 learn 0810:0001 quando há vários controles plugados
+```
+
+O pad360 pede cada controle em sequência (A, B, X, Y, ombros, gatilhos, Back, Start, cliques dos analógicos, D-pad e os dois analógicos). Aperte o controle pedido, ou Enter para pular. No fim ele salva o mapeamento, aplica e deixa tudo como estava. Rode `pad360 list` para ver o `mapping=...` do controle. O mapeamento também é impresso para você compartilhar: abra uma [issue de mapeamento](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) com ele e todo mundo com o mesmo controle passa a ter.
+
 ## Solução de problemas
 
 | Sintoma | Causa e correção |
@@ -174,14 +185,14 @@ O xboxdrv não é mais mantido e exige configuração manual por controle. O ant
 | Controle não aparece na lista | Ele tem driver nativo (Xbox, DualShock, DualSense, Switch), está em `ignore` ou não é um joystick evdev. Veja `pad360 list` e `dmesg`. |
 | O jogo ainda vê dois controles | O pad está em `mode = "off"` ou o Steam Input também o remapeia. Rode `pad360 mode xinput`. |
 | L2/R2 viram um único eixo em jogo DirectInput | Comportamento do Wine/Windows para pads Xbox. Use `pad360 mode dinput` nesse jogo. |
-| Botões trocados | A entrada do banco SDL está errada para a sua revisão. Coloque a linha corrigida em `/etc/pad360/mappings.txt` e abra uma issue com a saída de `pad360 list`. |
+| Botões trocados, ou controle desconhecido | Rode `pad360 learn` e aperte cada controle quando pedido. Ele grava o mapeamento certo para você. |
 | Vibração fraca ou travando | Adaptadores PlayStation têm um motor quase liga/desliga. `pad360 rumble` mostra o tráfego; `merge_motors = true` (padrão) põe toda a força no motor forte. |
 | Pad continua escondido após `systemctl stop pad360` | Replugue o controle, ou use `pad360 mode off` antes de parar. |
 
 ## Status e roadmap
 
 - [x] Descoberta, mapeamento SDL, modos `xinput`/`dinput`/`off`, vibração com redução de tráfego, hotplug, `doctor`.
-- [ ] `pad360 learn`: mapear um controle desconhecido botão a botão e gravar a linha SDL.
+- [x] `pad360 learn`: mapear um controle desconhecido botão a botão e gravar a linha SDL.
 - [ ] Pacote no AUR e PID USB próprio para o modo `dinput` (hoje `1209:0001`, um PID de teste).
 
 ## Desenvolvimento
@@ -201,7 +212,7 @@ Todo mundo pode ajudar, e a maior parte não exige Rust. Os detalhes estão no [
 | Você tem... | Faça isto |
 |---|---|
 | Um controle que funciona | Abra um [pad report](https://github.com/victorbueno/pad360/issues/new?template=pad-report.yml) para ele entrar na lista de suportados. |
-| Um controle com botões trocados ou faltando | Abra uma [issue de mapeamento](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) ou mande a linha SDL corrigida em um PR para `data/overrides.txt`. |
+| Um controle com botões trocados ou faltando | Rode `pad360 learn`, depois abra uma [issue de mapeamento](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) com a linha que ele imprime, ou mande-a em um PR para `data/overrides.txt`. |
 | Um bug | Abra um [bug report](https://github.com/victorbueno/pad360/issues/new?template=bug.yml) com a saída de `pad360 doctor`. |
 | Uma distro que não cobrimos | Empacote (AUR, Nix, Alpine, Gentoo, Void, COPR, PPA...) e avise. |
 | Outro init | Adicione um serviço OpenRC, runit ou s6 em `dist/`. |
