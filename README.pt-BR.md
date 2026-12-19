@@ -175,7 +175,6 @@ O xboxdrv não é mais mantido e exige configuração manual por controle. O ant
 - [x] Descoberta, mapeamento SDL, modos `xinput`/`dinput`/`off`, vibração com redução de tráfego, hotplug, `doctor`.
 - [ ] `pad360 learn`: mapear um controle desconhecido botão a botão e gravar a linha SDL.
 - [ ] Pacote no AUR e PID USB próprio para o modo `dinput` (hoje `1209:0001`, um PID de teste).
-- [ ] Mensagens do CLI em inglês (hoje em português).
 
 ## Desenvolvimento
 
@@ -183,6 +182,22 @@ O xboxdrv não é mais mantido e exige configuração manual por controle. O ant
 cargo test    # GUID, parser do banco, tradução de eventos: sem hardware
 PAD360_NO_HIDE=1 PAD360_SOCKET=$XDG_RUNTIME_DIR/pad360.sock PAD360_CONFIG=/tmp/c.toml pad360 daemon   # sem root
 ```
+
+## Como contribuir
+
+Todo mundo pode ajudar, e a maior parte não exige Rust. Os detalhes estão no [CONTRIBUTING.md](CONTRIBUTING.md) (em inglês).
+
+| Você tem... | Faça isto |
+|---|---|
+| Um controle que funciona | Abra um [pad report](https://github.com/victorbueno/pad360/issues/new?template=pad-report.yml) para ele entrar na lista de suportados. |
+| Um controle com botões trocados ou faltando | Abra uma [issue de mapeamento](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) ou mande a linha SDL corrigida em um PR para `data/overrides.txt`. |
+| Um bug | Abra um [bug report](https://github.com/victorbueno/pad360/issues/new?template=bug.yml) com a saída de `pad360 doctor`. |
+| Uma distro que não cobrimos | Empacote (AUR, Nix, Alpine, Gentoo, Void, COPR, PPA...) e avise. |
+| Outro init | Adicione um serviço OpenRC, runit ou s6 em `dist/`. |
+| Outro hardware (Bluetooth, placas ARM) | Teste e conte o que aconteceu, para o bem ou para o mal. |
+| Outro idioma | Traduza o README como `README.<idioma>.md`. |
+| Conhecimento de Rust | Pegue uma `good first issue`, ou o `pad360 learn` do roadmap. |
+| Uma estrela ou um compartilhamento | Ajuda quem tem o mesmo adaptador a achar o projeto. |
 
 ## Licença
 

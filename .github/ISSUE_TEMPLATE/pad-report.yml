@@ -1,0 +1,20 @@
+name: Pad report (it works!)
+description: Tell us a pad or adapter that works, so it can be listed
+labels: [hardware]
+body:
+  - type: input
+    id: pad
+    attributes:
+      label: Pad and adapter (brand, model, USB id from `pad360 list`)
+    validations: {required: true}
+  - type: dropdown
+    id: result
+    attributes:
+      label: What works?
+      multiple: true
+      options: [Buttons, Sticks, D-pad, Triggers, Rumble]
+    validations: {required: true}
+  - type: input
+    id: setup
+    attributes:
+      label: Distro and game or app tested

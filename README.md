@@ -175,7 +175,6 @@ xboxdrv is unmaintained and needs manual config per pad. antimicrox and Steam In
 - [x] Discovery, SDL mapping, `xinput`/`dinput`/`off` modes, rumble with traffic dedupe, hotplug, `doctor`.
 - [ ] `pad360 learn`: map an unknown pad button by button and save the SDL line.
 - [ ] AUR package, and an own USB PID for `dinput` mode (today `1209:0001`, a test PID).
-- [ ] English CLI messages (today in Portuguese).
 
 ## Development
 
@@ -183,6 +182,22 @@ xboxdrv is unmaintained and needs manual config per pad. antimicrox and Steam In
 cargo test    # GUID, database parser, event translation: no hardware needed
 PAD360_NO_HIDE=1 PAD360_SOCKET=$XDG_RUNTIME_DIR/pad360.sock PAD360_CONFIG=/tmp/c.toml pad360 daemon   # no root
 ```
+
+## Contributing
+
+Everyone can help, and most of it needs no Rust. See [CONTRIBUTING.md](CONTRIBUTING.md) for the details.
+
+| You have... | Do this |
+|---|---|
+| A pad that works | Open a [pad report](https://github.com/victorbueno/pad360/issues/new?template=pad-report.yml) so it is listed as supported. |
+| A pad with swapped or missing buttons | Open a [mapping issue](https://github.com/victorbueno/pad360/issues/new?template=mapping.yml) or send the corrected SDL line as a PR to `data/overrides.txt`. |
+| A bug | Open a [bug report](https://github.com/victorbueno/pad360/issues/new?template=bug.yml) with the output of `pad360 doctor`. |
+| A distro we do not cover | Package it (AUR, Nix, Alpine, Gentoo, Void, COPR, PPA...) and tell us. |
+| Another init system | Add an OpenRC, runit or s6 service file under `dist/`. |
+| Other hardware (Bluetooth, ARM boards) | Test it and report what happened, good or bad. |
+| Another language | Translate the README as `README.<lang>.md`. |
+| Rust skills | Pick a `good first issue`, or `pad360 learn` from the roadmap. |
+| A star or a share | It helps people with the same adapter find the project. |
 
 ## License
 

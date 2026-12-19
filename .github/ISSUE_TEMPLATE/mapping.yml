@@ -1,0 +1,23 @@
+name: Wrong or missing button mapping
+description: Buttons are swapped, missing, or the pad uses the fallback layout
+labels: [mapping]
+body:
+  - type: textarea
+    id: list
+    attributes:
+      label: Output of `pad360 list`
+      description: It has the GUID and which mapping was used.
+      render: text
+    validations: {required: true}
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong?
+      description: For example "L1 and L2 are swapped", "right stick is inverted".
+    validations: {required: true}
+  - type: textarea
+    id: line
+    attributes:
+      label: Corrected SDL mapping line (optional)
+      description: If you already have it, paste it. We will add it to `data/overrides.txt`.
+      render: text

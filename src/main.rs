@@ -15,13 +15,13 @@ fn ask(cmd: &str) -> std::io::Result<String> {
     Ok(r)
 }
 
-/// Verifica o que o usuário costuma esquecer e diz como resolver.
+/// Checks what users usually forget and says how to fix it.
 fn doctor() -> i32 {
     let mut bad = 0;
     let mut check = |ok: bool, msg: &str, fix: &str| {
         println!(
             "[{}] {msg}{}",
-            if ok { " ok " } else { "FALHA" },
+            if ok { " ok " } else { "FAIL" },
             if ok {
                 String::new()
             } else {
@@ -33,21 +33,21 @@ fn doctor() -> i32 {
     check(
         std::path::Path::new("/dev/uinput").exists(),
         "/dev/uinput existe",
-        "sudo modprobe uinput (o serviço já faz isso ao iniciar)",
+        "sudo modprobe uinput (the service already does this on start)",
     );
     let mode = ask("mode");
     check(
         mode.is_ok(),
-        &format!("daemon respondendo em {}", config::socket_path().display()),
-        "sudo systemctl enable --now pad360; se já está ativo, entre no grupo input: sudo usermod -aG input $USER (e faça logout)",
+        &format!("daemon responding on {}", config::socket_path().display()),
+        "sudo systemctl enable --now pad360; if it is already running, join the input group: sudo usermod -aG input $USER (then log out and in)",
     );
     if let Ok(m) = mode {
-        println!("        modo atual: {}", m.trim());
+        println!("        current mode: {}", m.trim());
         let l = ask("list").unwrap_or_default();
         check(
-            !l.trim().is_empty() && !l.starts_with("nenhum"),
-            "pelo menos um pad detectado",
-            "plugue o pad; se ele tem driver próprio (Xbox, DualShock/DualSense, Switch), o pad360 não mexe nele de propósito",
+            !l.trim().is_empty() && !l.starts_with("no pads"),
+            "at least one pad detected",
+            "plug in the pad; if it has a native driver (Xbox, DualShock/DualSense, Switch), pad360 leaves it alone on purpose",
         );
         print!("{l}");
     }
@@ -73,10 +73,10 @@ fn main() {
             match ask("list") {
                 Ok(r) => print!("{r}"),
                 Err(_) => {
-                    // sem daemon: varre localmente (só nós legíveis)
+                    // no daemon: scan locally (readable nodes only)
                     let v = daemon::local_list();
                     if v.is_empty() {
-                        println!("nenhum pad");
+                        println!("no pads");
                     }
                     v.iter().for_each(|p| println!("{}", p.line()));
                 }
@@ -92,11 +92,11 @@ fn main() {
             match ask(&args.join(" ")) {
                 Ok(r) => {
                     print!("{r}");
-                    i32::from(r.starts_with("erro"))
+                    i32::from(r.starts_with("error"))
                 }
                 Err(e) => {
                     eprintln!(
-                        "daemon indisponível ({}): {e}",
+                        "daemon unavailable ({}): {e}",
                         config::socket_path().display()
                     );
                     1
@@ -105,7 +105,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "uso: pad360 list | doctor | --version | daemon | mode [xinput|dinput|off] | debug on|off | rumble [reset]"
+                "usage: pad360 list | doctor | --version | daemon | mode [xinput|dinput|off] | debug on|off | rumble [reset]"
             );
             2
         }

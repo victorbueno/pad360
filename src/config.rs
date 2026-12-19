@@ -76,7 +76,7 @@ impl Config {
     pub fn load() -> Config {
         match std::fs::read_to_string(config_path()) {
             Ok(t) => toml::from_str(&t).unwrap_or_else(|e| {
-                eprintln!("config inválido ({e}); usando padrão");
+                eprintln!("invalid config ({e}); using defaults");
                 Config::default()
             }),
             Err(_) => Config::default(),

@@ -15,7 +15,7 @@ pub struct Stats {
 impl Stats {
     pub fn status(&self) -> String {
         format!(
-            "uploads={} enviados={} plays={} enviados={}",
+            "uploads={} sent={} plays={} sent={}",
             self.recv, self.sent, self.plays_recv, self.plays_sent
         )
     }

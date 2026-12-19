@@ -36,7 +36,7 @@ pub struct PadInfo {
 impl PadInfo {
     pub fn line(&self) -> String {
         format!(
-            "{}  {}  {:?}  guid={}  mapa={} ({})",
+            "{}  {}  {:?}  guid={}  mapping={} ({})",
             self.path.display(),
             self.id,
             self.name,
@@ -178,7 +178,7 @@ fn hide_one(p: &Path) {
             }
         }
         if libc::chown(c.as_ptr(), 0, 0) < 0 || libc::chmod(c.as_ptr(), 0o600) < 0 {
-            log!("esconder {}: {}", p.display(), io::Error::last_os_error());
+            log!("hide {}: {}", p.display(), io::Error::last_os_error());
         }
     }
 }
@@ -315,7 +315,7 @@ fn flush_pending(rb: &Mutex<Stats>, fx: &mut HashMap<i16, Fx>) -> io::Result<()>
                 if errno(&e) == libc::ENODEV {
                     return Err(e);
                 }
-                log!("keepalive FF falhou: {e}");
+                log!("FF keepalive failed: {e}");
             }
         }
         if let Some(d) = s.th.tick(now) {
@@ -324,7 +324,7 @@ fn flush_pending(rb: &Mutex<Stats>, fx: &mut HashMap<i16, Fx>) -> io::Result<()>
                 if errno(&e) == libc::ENODEV {
                     return Err(e);
                 }
-                log!("update FF falhou: {e}");
+                log!("FF update failed: {e}");
             }
         }
     }
@@ -392,7 +392,7 @@ fn handle_ff(
                     }),
                 };
                 if let Err(e) = &r {
-                    log!("upload FF falhou: {e}");
+                    log!("FF upload failed: {e}");
                 }
                 if let (Some(b), Some(a)) = (before, after) {
                     log!("ff upload v{vid}: {b} -> {a}");
@@ -432,7 +432,7 @@ fn handle_ff(
                     if errno(&e) == libc::ENODEV {
                         return Err(e);
                     }
-                    log!("FF falhou: {e}");
+                    log!("FF failed: {e}");
                 }
             }
             _ => {}
@@ -536,16 +536,16 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
         }
         match session(&sh, &rb, &mut dev, &mut tr, ff, mode, epoch) {
             Ok(End::Restart) => log!(
-                "{}: recriando virtual ({})",
+                "{}: recreating virtual pad ({})",
                 info.id,
                 sh.cfg.lock().unwrap().mode.as_str()
             ),
             Ok(End::Gone) => {
-                log!("{}: desconectado", info.id);
+                log!("{}: disconnected", info.id);
                 break;
             }
             Err(e) => {
-                log!("{}: sessão encerrada: {e}", info.id);
+                log!("{}: session ended: {e}", info.id);
                 break;
             }
         }
@@ -554,7 +554,7 @@ fn pad_thread(sh: Arc<Shared>, mut dev: RawDevice, caps: Caps, mapping: Mapping,
     if off {
         // fecha o fd (solta o grab; o virtual e os efeitos FF já caíram com a sessão) e devolve as permissões
         drop(dev);
-        log!("{}: modo off, pad cru liberado", info.id);
+        log!("{}: mode off, raw pad released", info.id);
         if !sh.no_hide {
             restore(&info.path);
         }
@@ -654,7 +654,7 @@ fn replug(event: &Path) -> bool {
         .filter(|d| only_hid(d))
     else {
         log!(
-            "{}: replug indisponível; usando remove/add sintético",
+            "{}: replug unavailable; using synthetic remove/add",
             event.display()
         );
         recycle(event);
@@ -706,14 +706,14 @@ fn set_rule(sh: &Shared, ids: BTreeSet<String>) {
                 Err(e)
             }
         }) {
-            log!("regra udev {}: {e}", path.display());
+            log!("udev rule {}: {e}", path.display());
         }
     } else {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         if let Err(e) = std::fs::write(&path, rule_text(&ids)) {
-            log!("regra udev {}: {e}", path.display());
+            log!("udev rule {}: {e}", path.display());
         }
     }
     *cur = ids;
@@ -744,7 +744,7 @@ extern "C" fn on_term(_: libc::c_int) {
 
 /// SIGTERM/SIGINT: apaga a regra e devolve as permissões dos pads.
 fn shutdown(sh: &Shared) -> ! {
-    log!("pad360: encerrando");
+    log!("pad360: shutting down");
     set_rule(sh, BTreeSet::new());
     if !sh.no_hide {
         for p in sh.pads.lock().unwrap().keys() {
@@ -801,7 +801,7 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
         }
         rule_add(sh, &info.id); // antes do grab: nós novos já nascem 0600
         if let Err(e) = dev.grab() {
-            log!("{}: EVIOCGRAB falhou ({e}); ignorando", path.display());
+            log!("{}: EVIOCGRAB failed ({e}); skipping", path.display());
             known.insert(name);
             continue;
         }
@@ -812,7 +812,7 @@ fn scan(sh: &Arc<Shared>, known: &mut HashSet<String>) {
         log!("pad: {}", info.line());
         if info.origin == Origin::Fallback {
             log!(
-                "aviso: {} sem mapeamento no db; usando o layout padrão (PS2)",
+                "warning: {} has no mapping in the database; using the default layout (PS2)",
                 info.id
             );
         }
@@ -846,7 +846,7 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
     let reply = match w.as_slice() {
         ["mode"] => sh.cfg.lock().unwrap().mode.as_str().to_string(),
         ["mode", m] => match Mode::parse(m) {
-            None => "erro: modo deve ser xinput, dinput ou off".to_string(),
+            None => "error: mode must be xinput, dinput or off".to_string(),
             Some(m) => {
                 let mut c = sh.cfg.lock().unwrap();
                 let mut msg = format!("ok: {}", m.as_str());
@@ -862,7 +862,7 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
                         },
                     );
                     if let Err(e) = c.save() {
-                        msg += &format!(" (aviso: config não gravada: {e})");
+                        msg += &format!(" (warning: config not saved: {e})");
                     }
                     sh.epoch.fetch_add(1, Ordering::Relaxed);
                 }
@@ -873,14 +873,14 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
             let mut v: Vec<String> = sh.pads.lock().unwrap().values().map(|p| p.line()).collect();
             v.sort();
             if v.is_empty() {
-                "nenhum pad".to_string()
+                "no pads".to_string()
             } else {
                 v.join("\n")
             }
         }
         ["debug", v @ ("on" | "off")] => {
             sh.debug.store(*v == "on", Ordering::Relaxed);
-            format!("ok: debug {v} (veja: journalctl -u pad360 -f)")
+            format!("ok: debug {v} (see: journalctl -u pad360 -f)")
         }
         ["rumble"] | ["rumble", "reset"] => {
             let reset = w.len() == 2;
@@ -899,12 +899,12 @@ fn handle_client(sh: &Shared, mut s: UnixStream) -> io::Result<()> {
                 .collect();
             v.sort();
             if v.is_empty() {
-                "nenhum pad".to_string()
+                "no pads".to_string()
             } else {
                 v.join("\n")
             }
         }
-        _ => "erro: comandos: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]"
+        _ => "error: commands: mode [xinput|dinput|off] | list | debug on|off | rumble [reset]"
             .to_string(),
     };
     writeln!(s, "{reply}")
@@ -936,7 +936,7 @@ fn serve(sh: Arc<Shared>) -> io::Result<()> {
 pub fn run() -> io::Result<()> {
     let cfg = Config::load();
     log!(
-        "pad360: modo {}, merge_motors={}",
+        "pad360: mode {}, merge_motors={}",
         cfg.mode.as_str(),
         cfg.merge_motors
     );
@@ -961,7 +961,7 @@ pub fn run() -> io::Result<()> {
     let sh2 = sh.clone();
     std::thread::spawn(move || {
         if let Err(e) = serve(sh2) {
-            log!("socket de controle indisponível: {e}");
+            log!("control socket unavailable: {e}");
         }
     });
     let ifd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
