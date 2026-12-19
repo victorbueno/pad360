@@ -115,10 +115,22 @@ pub const PROMPTS: [(Dest, &str); 20] = [
     (Dest::B, "B: the RIGHT face button (PlayStation: Circle)"),
     (Dest::X, "X: the LEFT face button (PlayStation: Square)"),
     (Dest::Y, "Y: the TOP face button (PlayStation: Triangle)"),
-    (Dest::LeftShoulder, "LB: the LEFT shoulder button, the upper one (L1)"),
-    (Dest::RightShoulder, "RB: the RIGHT shoulder button, the upper one (R1)"),
-    (Dest::LeftTrigger, "LT: the LEFT trigger, the lower one (L2)"),
-    (Dest::RightTrigger, "RT: the RIGHT trigger, the lower one (R2)"),
+    (
+        Dest::LeftShoulder,
+        "LB: the LEFT shoulder button, the upper one (L1)",
+    ),
+    (
+        Dest::RightShoulder,
+        "RB: the RIGHT shoulder button, the upper one (R1)",
+    ),
+    (
+        Dest::LeftTrigger,
+        "LT: the LEFT trigger, the lower one (L2)",
+    ),
+    (
+        Dest::RightTrigger,
+        "RT: the RIGHT trigger, the lower one (R2)",
+    ),
     (Dest::Back, "Back: the small button left of center (Select)"),
     (Dest::Start, "Start: the small button right of center"),
     (Dest::LeftStick, "left stick CLICK (L3)"),
@@ -156,11 +168,14 @@ pub fn run(
     out: &mut dyn std::io::Write,
     stop: &dyn Fn() -> bool,
 ) -> Outcome {
-    let mut binds: Vec<(Dest, String)> = vec![];
-    for (n, &(dest, text)) in PROMPTS.iter().enumerate() {
+    // one slot per control, so "b" can go back and redo the previous one
+    let mut got: Vec<Option<String>> = vec![None; PROMPTS.len()];
+    let mut n = 0;
+    while n < PROMPTS.len() {
+        let (dest, text) = PROMPTS[n];
         let _ = writeln!(
             out,
-            "[{}/{}] Press {text}   (Enter = skip, q = quit)",
+            "[{}/{}] Press {text}   (Enter = skip, b = back, q = quit)",
             n + 1,
             PROMPTS.len()
         );
@@ -171,8 +186,19 @@ pub fn run(
             match src.next(200) {
                 Input::Idle => {}
                 Input::Line(l) if l.trim() == "q" => return Outcome::Aborted,
+                Input::Line(l) if l.trim() == "b" => {
+                    if n == 0 {
+                        let _ = writeln!(out, "  already at the first control");
+                        continue;
+                    }
+                    n -= 1;
+                    got[n] = None;
+                    let _ = writeln!(out, "  back to the previous control");
+                    break;
+                }
                 Input::Line(_) => {
                     let _ = writeln!(out, "  skipped");
+                    n += 1;
                     break;
                 }
                 Input::Event(ty, code, value) => {
@@ -183,12 +209,17 @@ pub fn run(
                         let _ = writeln!(out, "  that input does not fit here, try again");
                         continue;
                     };
-                    if let Some((other, _)) = binds.iter().find(|(_, o)| *o == s) {
-                        let _ = writeln!(out, "  already used for {}, try another", other.name());
+                    if let Some(i) = got.iter().position(|o| o.as_deref() == Some(&s)) {
+                        let _ = writeln!(
+                            out,
+                            "  already used for {}, try another",
+                            PROMPTS[i].0.name()
+                        );
                         continue;
                     }
                     let _ = writeln!(out, "  ok: {s}");
-                    binds.push((dest, s));
+                    got[n] = Some(s);
+                    n += 1;
                     // let go of it: keep feeding the detector until the pad is quiet, so hat state stays right
                     while let Input::Event(t, c, v) = src.next(300) {
                         det.feed(t, c, v);
@@ -198,6 +229,11 @@ pub fn run(
             }
         }
     }
+    let binds = PROMPTS
+        .iter()
+        .zip(got)
+        .filter_map(|(&(d, _), s)| s.map(|s| (d, s)))
+        .collect();
     Outcome::Done(binds)
 }
 
@@ -380,6 +416,28 @@ mod tests {
             &|| true,
         );
         assert!(matches!(r, Outcome::Aborted));
+    }
+
+    #[test]
+    fn back_redoes_the_previous_control() {
+        use Input::*;
+        let ev = vec![
+            Event(EV_KEY, 0x121, 1), // A = b1
+            Event(EV_KEY, 0x121, 0),
+            Idle,
+            Line("b".into()),        // go back to A
+            Event(EV_KEY, 0x122, 1), // A = b2 instead
+            Event(EV_KEY, 0x122, 0),
+            Idle,
+        ];
+        let mut ev: std::collections::VecDeque<_> = ev.into();
+        ev.extend((0..PROMPTS.len() - 1).map(|_| Line(String::new())));
+        let mut out = vec![];
+        let r = run(&mut Script(ev), &mut det(), &mut out, &|| false);
+        let Outcome::Done(b) = r else {
+            panic!("expected Done")
+        };
+        assert_eq!(b, [(Dest::A, "b2".to_string())]);
     }
 
     #[test]
