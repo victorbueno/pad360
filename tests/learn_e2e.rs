@@ -51,6 +51,13 @@ fn send(d: &mut VirtualDevice, ty: EventType, code: u16, v: i32) {
 /// Press/push then release, like a human.
 fn tap(d: &mut VirtualDevice, step: usize) {
     std::thread::sleep(Duration::from_millis(150));
+    // the prompts start with Back and Start; the table below is in A B X Y... order
+    let step = match step {
+        0 => 8,
+        1 => 9,
+        2..=9 => step - 2,
+        _ => step,
+    };
     let (ty, code, on, off) = match step {
         0..=5 => (EventType::KEY, KEY0 + step as u16, 1, 0), // A B X Y LB RB
         6 => (EventType::ABSOLUTE, ABS_RX, 255, 0),          // LT on an axis resting at 0
@@ -79,7 +86,7 @@ fn learn_records_every_control_and_saves_a_working_mapping() {
     let dir = std::env::temp_dir().join(format!("pad360-learn-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pad360"))
-        .arg("learn")
+        .args(["learn", "1234:5678"]) // explicit id: a real pad may be plugged in too
         .env("PAD360_ALLOW_VIRTUAL", "1")
         .env("PAD360_SOCKET", dir.join("none.sock")) // no daemon: learn writes the file itself
         .env("PAD360_MAPPINGS", dir.join("mappings.txt"))

@@ -184,7 +184,7 @@ fn learn_cmd(want: Option<&str>) -> i32 {
         pad.origin.as_str()
     );
     println!(
-        "First: if your pad has an ANALOG button, turn it ON (the light should come on) so the sticks and D-pad are reported.\nPress each control when asked. Enter skips one, b goes back to the previous one, q quits, Ctrl-C cancels.\n"
+        "\nBefore you start:\n  1. If your pad has an ANALOG button, turn it ON (its light should come on).\n  2. Press each control when asked, then let go and wait for the next one.\n  3. For the sticks, push straight in the asked direction, then return to center.\n\nKeys: Enter = skip this control | b = go back one | q = quit | Ctrl-C = cancel\n"
     );
     unsafe { libc::signal(libc::SIGINT, on_sigint as *const () as libc::sighandler_t) };
     let mut det = learn::Detector::new(&caps, rest);
