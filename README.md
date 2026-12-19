@@ -25,9 +25,9 @@
 
 ```bash
 git clone https://github.com/victorbueno/pad360 && cd pad360
-sudo make install                       # builds with cargo, installs the binary and the systemd unit
+sudo make install                 # build + install
 sudo systemctl enable --now pad360
-pad360 doctor                           # checks everything and tells you how to fix what is missing
+pad360 doctor                       # checks and tells you how to fix
 ```
 
 That is all: plug the pad and play. On Arch, `makepkg -si` with the included `PKGBUILD` does the same through pacman (AUR package planned).
